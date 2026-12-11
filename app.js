@@ -1,4 +1,6 @@
 import { accounts, markets, statuses, initial, sum, date, reserved, available, reserve, changeOrder } from './model.js';
+import { trades, tradeEvents, ownGoods, giveGoods, involved, returnGoods, recordTradeEvent,
+  recordTradePayment, tradeReceiptLimit, recordTradeReceipt, tradeAmount } from './trade.js';
 
 const icons = {
   home: '<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/>',
@@ -52,7 +54,7 @@ let catalogQuery = '';
 let catalogStatus = '';
 let channelId = 'ozon';
 let timer;
-const tabs = { home: ['home', 'Главная'], stock: ['box', 'Склад'], fbo: [null, 'Поставки'], platforms: ['shop', 'Площадки'], chats: ['chat', 'Чаты'] };
+const tabs = { home: ['home', 'Главная'], stock: ['box', 'Склад'], fbo: [null, 'Заявки'], platforms: ['shop', 'Площадки'], chats: ['chat', 'Чаты'] };
 const current = () => {
   const page = location.hash.slice(1);
   if (page === 'ozon') return 'platforms';
@@ -90,7 +92,7 @@ function avatar(id, size = '') {
   return `<span class="avatar ${profile.tone} ${size}">${image ? `<img alt="" src="${escape(image)}">` : profile.initials}</span>`;
 }
 
-const button = (label, action, symbol, className = 'primary') => `<button class="${className}" data-action="${action}">${symbol ? icon(symbol, 18) : ''}${label}</button>`;
+const button = (label, action, symbol, className = 'primary') => `<button type="button" class="${className}" data-action="${action}">${symbol ? icon(symbol, 18) : ''}${label}</button>`;
 const empty = text => `<div class="empty">${escape(text)}</div>`;
 const marketSwitch = () => `<div class="market-switch" aria-label="Маркетплейс">${Object.entries(markets).map(([id, name]) =>
   `<button class="${id}" data-action="market:${id}" aria-pressed="${state.market === id}"><span></span>${name}</button>`).join('')}</div>`;
@@ -100,20 +102,20 @@ const statePill = status => `<span class="pill ${status}">${statuses[status]}</s
 const sectionTitle = title => `<h2 class="section-title">${title}</h2>`;
 
 const cycleStages = {
-  pickup: ['Вывоз', 'Забираем груз по указанному адресу: с производства, со склада или из другой точки. Привозим его на склад «УРУСОВ».'],
+  pickup: ['Фабрика', 'Забираем груз с фабрики, со склада или из другой точки по указанному адресу. Привозим его на склад «УРУСОВ».'],
   intake: ['Приёмка', 'На складе пересчитываем товар и размещаем его на хранение. Свободный остаток виден в разделе «Склад».'],
   packing: ['Упаковка', 'Собираем, упаковываем и маркируем товар по требованиям Ozon или Wildberries.'],
   dispatch: ['Отгрузка', 'Передаём заказы в доставку по FBS или отвозим поставки на склад маркетплейса по FBO.'],
 };
 function welcome(action) {
   return `<section class="welcome welcome-compact"><div class="welcome-content">
-    <h1>Fulfillment Урусов</h1>
+    <h1>Фулфилмент Урусов</h1>
     ${action}</div></section>`;
 }
 
 function home() {
   const visible = account === identity ? visibleClients() : [];
-  const pickupAction = button('Забрать груз', 'pickup', 'truck');
+  const pickupAction = button('Забрать груз', 'pickup', 'truck', 'primary pickup-action');
   return `${account === 'lead' ? welcome(pickupAction) : `<section class="welcome"><div class="welcome-content">
     <p class="welcome-context">${viewOnly ? 'Режим просмотра' : 'Кабинет'}</p><h1>${accounts[account].name}</h1>
     <p class="welcome-copy">Твои остатки, поставки и заявки в одном месте.</p>${pickupAction}</div></section>`}
@@ -134,6 +136,8 @@ function stock() {
       <div class="card metric"><span>Передано в доставку FBS</span><strong>${fmt.format(dispatched)} шт.</strong></div>
       <button data-action="finance" class="card metric"><span>Финансы и оплата ${icon('chevron', 15)}</span><strong class="balance">${money(balance)}</strong><small>К оплате · все площадки</small></button>
     </div>
+    <div class="actions trade-stock-actions">${editable() ? button('Дать товар', 'trade-give', 'plus', 'secondary') : ''}
+      ${button('История передач', 'trade-list', 'clipboard', 'secondary')}</div>
     <div class="list-head">${sectionTitle('Остатки по моделям')}</div>
     <label class="search">${icon('search', 18)}<input id="stock-search" type="search" placeholder="Поиск по названию или SKU" aria-label="Поиск по товарам" value="${escape(search)}"></label>
     <div id="stock-list">${stockList()}</div>`;
@@ -144,7 +148,7 @@ function stockList() {
     value.toLowerCase().includes(search.trim().toLowerCase())));
   return items.map(item => {
     const held = reserved(state, item.id);
-    return `<button class="card stock-row" data-action="sizes:${item.id}"><span class="tile blue">${icon('box', 20)}</span><span class="product"><strong>${escape(item.name)}</strong><small>${escape(item.sku)} · Резерв FBO: ${held} шт.</small></span>
+    return `<button class="card stock-row" data-action="sizes:${item.id}"><span class="tile blue">${icon('box', 20)}</span><span class="product"><strong>${escape(item.name)}</strong><small>${escape(item.sku)} · Резерв FBO: ${held} шт.${item.onConsignment ? ' · На реализации' : ''}</small></span>
       <span class="stock-count"><strong>${sum(Object.values(item.sizes)) - held} шт.</strong><small>Свободно</small></span>${icon('chevron', 16)}</button>`;
   }).join('') || empty('Товары не найдены.');
 }
@@ -183,15 +187,15 @@ function catalogList() {
 }
 
 function fbo() {
-  return `${pageHead('Поставки FBO', editable() ? button('Из остатков', 'reserve', 'plus') : '')}
+  return `${pageHead('Заявки ФБО', editable() ? button('Создать заявку', 'reserve', 'plus') : '')}
     <div class="actions">${button('Журнал отгрузок', 'report', 'clipboard', 'secondary')}</div>
-    <section class="card panel"><div class="list-head"><h2>Поставки · ${markets[state.market]}</h2></div>
+    <section class="card panel"><div class="list-head"><h2>Заявки · ${markets[state.market]}</h2></div>
     ${orders().map(order => {
       const product = state.products.find(item => item.id === order.product);
       return `<button class="card stock-row order-row" data-action="order:${order.id}"><span class="tile blue">${icon('clipboard', 20)}</span>
         <span class="product"><strong>№ ${order.id} · ${escape(order.destination)}</strong><small>${account === 'lead' ? accounts[product.owner].name + ' · ' : ''}${escape(product.name)} · ${escape(order.size)} · ${order.qty} шт.</small></span>
         ${statePill(order.status)}${icon('chevron', 16)}</button>`;
-    }).join('') || empty('Поставок пока нет.')}</section>`;
+    }).join('') || empty('Заявок пока нет.')}</section>`;
 }
 
 function chats() {
@@ -215,7 +219,7 @@ function render() {
   document.querySelector('#work-flow').innerHTML = !identity || page === 'home' ? `
     <img class="process-art" src="./assets/process.webp" width="1100" height="367" alt="">
     <ol>${Object.entries(cycleStages).map(([id, [label]]) =>
-      `<li><button type="button" class="cycle-stage" data-action="stage:${id}" aria-haspopup="dialog">${label}</button></li>`).join('')}</ol>` : '';
+      `<li><span class="cycle-label">${label}</span><button type="button" class="cycle-info" data-action="stage:${id}" aria-label="Об этапе «${label}»" aria-haspopup="dialog"><span aria-hidden="true">i</span></button></li>`).join('')}</ol>` : '';
   document.querySelector('#showcase').innerHTML = identity && page === 'home' ?
     `<button class="shop" data-action="shop">${icon('shop', 17)}<strong>Витрина</strong><small>Появится позже</small>${icon('chevron', 14)}</button>` : '';
   if (!identity) {
@@ -226,7 +230,7 @@ function render() {
   }
   document.querySelector('#account').innerHTML = `<button class="account" data-action="account:${account}">${avatar(account)}<span><strong>${accounts[account].name}</strong><small>${viewOnly ? 'Просмотр' : accounts[account].role}</small></span>${icon('down', 15)}</button>`;
   document.querySelector('#navigation').innerHTML = Object.entries(tabs).map(([id, [symbol, title]]) =>
-    `<a href="#${id}" ${id === page ? 'aria-current="page"' : ''}>${symbol ? icon(symbol, 21) : '<strong class="nav-fbo">ФБО</strong>'}<span>${title}</span></a>`).join('');
+    `<a href="#${id}" ${id === page ? 'aria-current="page"' : ''} ${id === 'fbo' ? 'aria-label="Заявки ФБО"' : ''}>${symbol ? icon(symbol, 21) : '<strong class="nav-fbo" aria-hidden="true">ФБО</strong>'}<span>${title}</span></a>`).join('');
   main.innerHTML = { home, stock, fbo, platforms: catalog, chats }[page]();
   const messages = main.querySelector('.messages');
   if (messages) messages.scrollTop = messages.scrollHeight;
@@ -313,8 +317,8 @@ function movement(kind, selectedId) {
 function reserveForm(id) {
   if (!editable()) return;
   const items = products().filter(product => Object.keys(product.sizes).some(size => available(state, product, size) > 0));
-  if (!items.length) return modal('Новая заявка FBO', empty('Нет свободного остатка для резервирования.'));
-  modal('Новая заявка FBO', `<form id="reserve">
+  if (!items.length) return modal('Новая заявка ФБО', empty('Нет свободного остатка для резервирования.'));
+  modal('Новая заявка ФБО', `<form id="reserve">
     <label>Товар · свободный остаток<select name="product">${items.map(item => {
       const free = sum(Object.keys(item.sizes).map(size => available(state, item, size)));
       const owner = account === 'lead' ? `${accounts[item.owner].name} · ` : '';
@@ -366,18 +370,250 @@ function orderDetails(id) {
 }
 
 function finance() {
-  modal('Финансы и оплаты', `<div class="finance-total"><span>К оплате</span><strong>${money(sum(payments().filter(item => !item.paid).map(item => item.amount)))}</strong></div>
+  modal('Финансы и оплаты', `<div class="actions">${button('Расчёты за товар', 'trade-month', 'clipboard', 'secondary')}</div><div class="finance-total"><span>К оплате</span><strong>${money(sum(payments().filter(item => !item.paid).map(item => item.amount)))}</strong></div>
     ${payments().map((item) => `<div class="finance-row"><div><strong>${escape(item.name)}</strong><small>${accounts[item.owner].name} · ${money(item.amount)}</small></div>
       ${item.paid ? '<span class="pill shipped">Оплачено</span>' : account === 'lead' && editable() ? button('Отметить оплату', `pay:${state.payments.indexOf(item)}`, null, 'secondary') : '<span class="pill reserved">К оплате</span>'}</div>`).join('') || empty('Начислений пока нет.')}`);
 }
 
+const tradeNames = { consignment: 'На реализацию', purchase: 'Продажа магазину' };
+const tradeLabels = { giveaway: 'Дали товар', purchase: 'Продажа магазину', sale: 'Продажа покупателю',
+  'buyer-return': 'Возврат покупателя', 'stock-return': 'Вернули товар', payment: 'Выплата' };
+const visibleTrades = () => trades(state).filter(trade => involved(account, trade));
+const tradePrice = value => money(value / 100);
+const kopecks = value => {
+  const [whole, fraction = ''] = value.split('.');
+  return /^\d+(?:\.\d{1,2})?$/.test(value) ? Number(whole) * 100 + Number(fraction.padEnd(2, '0')) : NaN;
+};
+
+function tradeGive() {
+  const items = products().filter(item => ownGoods(item) && Object.keys(item.sizes).some(size => available(state, item, size) > 0));
+  if (!items.length) return modal('Дать товар', empty('Нет свободного собственного товара.'));
+  modal('Дать товар', `<form id="trade-give"><label>Товар<select name="product">${items.map(item =>
+    `<option value="${item.id}">${escape(item.name)} · ${escape(item.sku)}${account === 'lead' ? ' · ' + accounts[item.owner].name : ''}</option>`).join('')}</select></label>
+    <label>Размер<select name="size"></select></label>
+    <label>Кому<select name="recipient" required></select></label>
+    <label>Количество, шт.<input name="qty" type="number" min="1" step="1" required></label>
+    <label>Условия<select name="mode"><option value="consignment">На реализацию · оплата по продажам</option><option value="purchase">Продажа магазину · оплата за партию</option></select></label>
+    <label>Дата передачи<input name="day" type="date" value="${date()}" max="${date()}" required></label>
+    <label>Цена за штуку, ₽<input name="price" type="number" min="0.01" max="1000000" step="0.01" required></label>
+    <button class="primary full">Дать товар</button></form>`);
+  tradeGiveChoices();
+}
+
+function tradeGiveChoices() {
+  const form = dialog.querySelector('#trade-give');
+  const item = products().find(product => product.id === form.elements.product.value);
+  const sizes = Object.keys(item.sizes).filter(size => available(state, item, size) > 0);
+  form.elements.size.innerHTML = sizes.map(size =>
+    `<option value="${escape(size)}">${escape(size)} · ${available(state, item, size)} шт. свободно</option>`).join('');
+  form.elements.recipient.innerHTML = clients.filter(id => id !== item.owner).map(id =>
+    `<option value="${id}">${accounts[id].name}</option>`).join('');
+  tradeGiveLimit();
+}
+
+function tradeGiveLimit() {
+  const form = dialog.querySelector('#trade-give');
+  const item = products().find(product => product.id === form.elements.product.value);
+  form.elements.qty.max = Math.min(available(state, item, form.elements.size.value), 999999);
+}
+
+function tradeList() {
+  const lines = visibleTrades().slice().reverse().map(trade =>
+    `<button class="finance-row pickup-record" type="button" data-action="trade-detail:${trade.id}">
+      <span><strong>${escape(trade.name)} · ${escape(trade.size)}</strong>
+      <small>${accounts[trade.supplier].name} → ${accounts[trade.recipient].name} · ${trade.qty} шт. · ${pickupDate(trade.day)} · ${tradeNames[trade.mode]}</small></span>${icon('chevron', 17)}</button>`).join('');
+  modal('История передач', `<div class="actions">${button('Расчёты','trade-month',null,'secondary')}</div>${lines || empty('Передач пока нет.')}`);
+}
+
+function tradeDetail(id) {
+  const trade = visibleTrades().find(item => item.id === id);
+  if (!trade) return;
+  const batch = state.products.find(item => item.id === id);
+  const free = Math.min(available(state, batch, trade.size), trade.qty - trade.returned);
+  return modal('Товар между магазинами', `${button('К истории передач','trade-list',null,'secondary')}
+    <dl class="details"><dt>Товар</dt><dd>${escape(trade.name)} · ${escape(trade.sku)} · ${escape(trade.size)}</dd>
+    <dt>От кого</dt><dd>${accounts[trade.supplier].name}</dd><dt>Кому</dt><dd>${accounts[trade.recipient].name}</dd>
+    <dt>Условия</dt><dd>${tradeNames[trade.mode]} · ${tradePrice(trade.price)} за шт.</dd>
+    <dt>Дали товар</dt><dd>${trade.qty} шт. · ${pickupDate(trade.day)}</dd>
+    <dt>Свободно в партии</dt><dd>${free} шт.</dd></dl>
+    ${tradeEvents(state).filter(event => event.trade === id).slice().reverse().map(event =>
+      `<div class="finance-row"><div><strong>${tradeLabels[event.kind]}</strong><small>${pickupDate(event.day)}</small></div>
+        <span>${event.kind === 'payment' ? tradePrice(event.amount) : event.qty + ' шт.'}</span></div>`).join('')}
+    ${editable() ? `<div class="actions">
+      ${free ? button('Вернуть товар', `trade-entry:return:${id}`, null, 'secondary') : ''}
+      ${trade.mode === 'consignment' ? button('Продажа или возврат', `trade-entry:sale:${id}`, null, 'secondary') : ''}
+      ${button('Записать выплату', `trade-entry:payment:${id}`, null, 'secondary')}</div>` : ''}`);
+}
+
+function tradeEntry(mode, id) {
+  const trade = visibleTrades().find(item => item.id === id);
+  if (!trade || !editable()) return;
+  const titles = { return: 'Вернуть товар', sale: 'Продажа или возврат', payment: 'Записать выплату' };
+  const batch = state.products.find(item => item.id === id);
+  if (!Object.hasOwn(titles, mode)) return;
+  modal(titles[mode], `<p class="hint">${escape(trade.sku)} · ${accounts[trade.recipient].name} → ${accounts[trade.supplier].name}</p>
+    <form id="trade-entry" data-id="${id}" data-mode="${mode}">
+    ${mode === 'return' ? `<label>Сколько вернуть, шт.<input name="qty" type="number" min="1"
+      max="${Math.min(available(state, batch, trade.size), trade.qty - trade.returned, 999999)}" step="1" required></label>`
+    : `<label>Дата операции<input name="day" type="date" value="${date()}" min="${trade.day}" max="${date()}" required></label>
+      ${mode === 'payment' ? '<label>Сумма, ₽<input name="amount" type="number" min="0.01" step="0.01" required></label>'
+      : `<label>Операция<select name="kind"><option value="sale">Продажа покупателю</option><option value="buyer-return">Возврат покупателя</option></select></label>
+        <label>Количество, шт.<input name="qty" type="number" min="1" step="1" required></label>`}`}
+      <button class="primary full">${mode === 'return' ? 'Вернуть товар' : 'Записать'}</button></form>`);
+}
+
+function tradeMonth() {
+  const batches = visibleTrades();
+  const ids = new Set(batches.map(trade => trade.id));
+  const months = [...new Set([date().slice(0,7), ...batches.map(trade => trade.day.slice(0,7)),
+    ...tradeEvents(state).filter(event => ids.has(event.trade)).map(event => event.day.slice(0,7))])].sort().reverse();
+  modal('Расчёты за товар', `<label>Месяц<select id="trade-month">${months.map(month =>
+    `<option value="${month}">${new Intl.DateTimeFormat('ru', { month:'long', year:'numeric', timeZone:'UTC' }).format(new Date(`${month}-01T00:00:00Z`))}</option>`).join('')}</select></label>
+    <div id="trade-month-summary"></div>`, 'pickup-dialog');
+  updateTradeMonth();
+}
+
+function updateTradeMonth() {
+  const month = dialog.querySelector('#trade-month').value;
+  const pairs = new Map();
+  for (const trade of visibleTrades()) {
+    if (trade.day.slice(0,7) > month) continue;
+    const key = `${trade.recipient}:${trade.supplier}`;
+    const pair = pairs.get(key) || { trade, given:0, sold:0, returned:0, stockBack:0, accrual:0, paid:0, balance:0 };
+    pairs.set(key, pair);
+    const events = [{ day:trade.day, qty:trade.qty, kind:trade.mode === 'purchase' ? 'purchase' : 'giveaway' },
+      ...tradeEvents(state).filter(event => event.trade === trade.id)];
+    for (const event of events) {
+      const period = event.day.slice(0,7);
+      if (period > month) continue;
+      const amount = tradeAmount(trade, event);
+      pair.balance += amount;
+      if (period !== month) continue;
+      if (event.kind === 'giveaway' || event.kind === 'purchase') pair.given += event.qty;
+      if (event.kind === 'sale') pair.sold += event.qty;
+      if (event.kind === 'buyer-return') pair.returned += event.qty;
+      if (event.kind === 'stock-return') pair.stockBack += event.qty;
+      if (event.kind === 'payment') pair.paid += event.amount;
+      else pair.accrual += amount;
+    }
+  }
+  dialog.querySelector('#trade-month-summary').innerHTML = [...pairs.values()].map(pair =>
+    `<section class="pickup-summary">
+      <strong>${accounts[pair.trade.recipient].name} → ${accounts[pair.trade.supplier].name}</strong>
+      <p>Дали за месяц: ${pair.given} шт. · вернули поставщику: ${pair.stockBack} шт.</p>
+      <p>Продажи на реализации: ${pair.sold} шт. · возвраты покупателей: ${pair.returned} шт.</p>
+      <p>Начислено за месяц: ${tradePrice(pair.accrual)} · выплачено: ${tradePrice(pair.paid)}</p>
+      <strong>${pair.balance < 0 ? 'Переплата на конец месяца' : 'К выплате на конец месяца'}: ${tradePrice(Math.abs(pair.balance))}</strong>
+    </section>`).join('') || empty('Нет расчётов за этот период.');
+}
+
+const pickupDate = value => new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC' }).format(new Date(`${value}T00:00:00Z`));
+const validCount = value => Number.isSafeInteger(value) && value > 0;
+const pickupItems = () => state.pickups.map((item, index) => ({
+  ...item, id: item.id || `legacy-${state.pickups.length - index}`,
+})).filter(item => owns(item.owner));
+const canCompletePickup = () => identity === 'lead' && account === 'lead' && editable();
+
+function pickupRow() {
+  return `<div class="pickup-size">
+    <label>Размер<input data-field="size" maxlength="24" required placeholder="Например, 42"></label>
+    <label>Кол-во, шт.<input data-field="quantity" type="number" min="1" max="999999" step="1" required></label>
+    <button type="button" class="icon-button" data-action="pickup-remove-size" aria-label="Убрать размер">${icon('x', 16)}</button></div>`;
+}
+
+function pickupArticle() {
+  return `<fieldset class="pickup-article"><legend>Позиция</legend>
+    <label>Артикул<input data-field="sku" maxlength="60" required placeholder="Например, EVA-GR-01"></label>
+    <div class="pickup-sizes">${pickupRow()}</div>
+    ${button('Добавить размер', 'pickup-add-size', 'plus', 'secondary')}
+    <label>Штук в коробе<input data-field="perBox" type="number" min="1" max="999999" step="1" required></label>
+    ${button('Убрать артикул', 'pickup-remove-article', null, 'secondary')}</fieldset>`;
+}
+
 function pickup() {
-  modal('Вывоз груза', `${editable() ? `<form id="pickup" class="pickup-form">${account === 'lead' ? `<label>Селлер<select name="owner">${Object.entries(accounts).filter(([id]) => id !== 'lead').map(([id, item]) =>
-    `<option value="${id}">${item.name}</option>`).join('')}</select></label>` : ''}
-    <label>Откуда забрать груз<input name="origin" maxlength="150" required placeholder="Например, Черкесск, ул. Ленина, 10"></label>
-    <label>Груз и комментарий<textarea name="cargo" maxlength="400" required placeholder="Количество коробок, удобное время"></textarea></label>
-    <button class="primary full">Отправить заявку на вывоз</button></form>` : ''}
-    ${state.pickups.filter(item => owns(item.owner)).map(item => `<div class="finance-row"><div><strong>${escape(item.origin)}</strong><small>${accounts[item.owner].name} · ${escape(item.cargo)}</small></div><span class="pill reserved">Новая</span></div>`).join('') || empty('Заявок на вывоз пока нет.')}`);
+  if (!editable()) return pickupList();
+  modal('Забрать груз', `<div class="pickup-actions">${button('Заявки и история', 'pickup-list', 'clipboard', 'secondary')}</div>
+    <form id="pickup" class="pickup-form">${account === 'lead' ? `<label>Для какого магазина<select name="owner" required>
+    <option value="">Выберите магазин</option>${clients.map(id => `<option value="${id}">${accounts[id].name}</option>`).join('')}</select></label>`
+    : `<p class="hint">Магазин · ${accounts[account].name}</p>`}
+    <label>Откуда забрать груз<input name="origin" maxlength="150" required placeholder="Город и адрес"></label>
+    <label>Дата вывоза<input type="date" name="scheduled" value="${date()}" required></label>
+    <div id="pickup-articles">${pickupArticle()}</div>
+    ${button('Добавить артикул', 'pickup-add-article', 'plus', 'secondary')}
+    <label>Комментарий к вывозу<textarea name="cargo" maxlength="400" placeholder="Например, удобное время или контакт на месте"></textarea></label>
+    <section class="pickup-summary" id="pickup-summary" aria-label="Итог заявки"></section>
+    <button class="primary full">Отправить заявку на вывоз</button></form>`, 'pickup-dialog');
+  updatePickupSummary();
+}
+
+function readPickupArticles(form) {
+  return [...form.querySelectorAll('.pickup-article')].map(article => ({
+    sku: article.querySelector('[data-field="sku"]').value.trim(),
+    perBox: Number(article.querySelector('[data-field="perBox"]').value),
+    sizes: [...article.querySelectorAll('.pickup-size')].map(row => ({
+      size: row.querySelector('[data-field="size"]').value.trim(),
+      quantity: Number(row.querySelector('[data-field="quantity"]').value),
+    })),
+  }));
+}
+
+function pickupTotals(articles) {
+  return articles.map(article => {
+    const quantity = sum(article.sizes.map(row => validCount(row.quantity) ? row.quantity : 0));
+    return { ...article, quantity, boxes: validCount(article.perBox) ? Math.ceil(quantity / article.perBox) : null };
+  });
+}
+
+function pickupSummary(articles) {
+  const totals = pickupTotals(articles);
+  const qty = sum(totals.map(article => article.quantity));
+  const boxes = totals.every(article => article.boxes !== null) ? sum(totals.map(article => article.boxes)) : null;
+  return `<strong>Итого · ${fmt.format(qty)} шт. · ${boxes === null ? '—' : fmt.format(boxes)} кор.</strong>
+    ${totals.map(article => `<p>${escape(article.sku || 'Артикул')}: ${fmt.format(article.quantity)} шт. · ${article.boxes === null ? '—' : fmt.format(article.boxes)} кор.</p>`).join('')}
+    <small>Неполный короб считается за один. Короба считаются отдельно по каждому артикулу.</small>`;
+}
+
+function updatePickupSummary() {
+  const form = dialog.querySelector('#pickup');
+  if (!form) return;
+  form.querySelector('#pickup-summary').innerHTML = pickupSummary(readPickupArticles(form));
+  const articles = form.querySelectorAll('.pickup-article');
+  for (const article of articles) {
+    article.querySelector('[data-action="pickup-remove-article"]').hidden = articles.length < 2;
+    const sizes = article.querySelectorAll('.pickup-size');
+    for (const row of sizes) row.querySelector('[data-action="pickup-remove-size"]').hidden = sizes.length < 2;
+  }
+}
+
+function pickupList() {
+  const items = pickupItems();
+  const cards = done => items.filter(item => Boolean(item.completed) === done).map(item =>
+    `<button class="finance-row pickup-record" type="button" data-action="pickup-detail:${item.id}"><span><strong>${accounts[item.owner].name}</strong>
+      <small>${pickupDate(item.scheduled || item.date)} · ${escape(item.origin)}</small></span>${icon('chevron', 17)}</button>`).join('');
+  modal('Заявки на вывоз', `${editable() ? button('Новая заявка','pickup','plus','secondary') : ''}
+    <h3>Запланировано</h3>${cards(false) || empty('Нет открытых заявок.')}
+    <h3>История</h3>${cards(true) || empty('Завершённых заявок пока нет.')}`, 'pickup-dialog');
+}
+
+function pickupDetail(id) {
+  const item = pickupItems().find(request => request.id === id);
+  if (!item) return;
+  const details = item.articles?.map(article => `<div class="finance-row"><div><strong>${escape(article.sku)}</strong><small>${article.sizes.map(row =>
+    `${escape(row.size)} · ${fmt.format(row.quantity)} шт.`).join(' / ')} · ${fmt.format(article.perBox)} шт. в коробе</small></div></div>`).join('') || '';
+  modal('Заявка на вывоз', `${button('К заявкам и истории','pickup-list',null,'secondary')}
+    <dl class="details"><dt>Магазин</dt><dd>${accounts[item.owner].name}</dd>
+    <dt>${item.scheduled ? 'Дата вывоза' : 'Дата заявки'}</dt><dd>${pickupDate(item.scheduled || item.date)}</dd>
+    <dt>Адрес</dt><dd>${escape(item.origin)}</dd>
+    ${item.cargo ? `<dt>Комментарий</dt><dd>${escape(item.cargo)}</dd>` : ''}</dl>
+    ${details}${item.articles ? `<div class="pickup-summary">${pickupSummary(item.articles)}</div>` : ''}
+    ${item.completed ? `<dl class="details"><dt>Завершено</dt><dd>${pickupDate(item.completed.date)}</dd>
+      <dt>Проверка</dt><dd>${item.completed.condition === 'match' ? 'Груз соответствует' : 'Есть расхождения'}</dd>
+      ${item.completed.comment ? `<dt>Комментарий</dt><dd>${escape(item.completed.comment)}</dd>` : ''}</dl>`
+    : canCompletePickup() ? `<form id="pickup-complete" data-id="${id}">
+      <label class="pickup-check"><input name="collected" type="checkbox" required> Груз забран</label>
+      <label>Результат проверки<select name="condition" required><option value="">Выберите</option><option value="match">Груз соответствует</option><option value="mismatch">Есть расхождения</option></select></label>
+      <label>Комментарий к проверке<textarea name="comment" maxlength="400" placeholder="Что соответствует или что отличается"></textarea></label>
+      <button class="primary full">Завершить и отправить в историю</button></form>` : ''}`, 'pickup-dialog');
 }
 
 function report() {
@@ -439,7 +675,31 @@ document.addEventListener('click', async event => {
           main.querySelector('[aria-pressed="true"]').focus();
         }
         break;
+      case 'trade-give': if (editable()) tradeGive(); break;
+      case 'trade-list': tradeList(); break;
+      case 'trade-detail': tradeDetail(id); break;
+      case 'trade-entry': tradeEntry(id, productId); break;
+      case 'trade-month': tradeMonth(); break;
       case 'pickup': pickup(); break;
+      case 'pickup-list': pickupList(); break;
+      case 'pickup-detail': pickupDetail(id); break;
+      case 'pickup-add-article':
+        target.form.querySelector('#pickup-articles').insertAdjacentHTML('beforeend', pickupArticle());
+        target.form.querySelector('.pickup-article:last-child input').focus();
+        updatePickupSummary();
+        break;
+      case 'pickup-add-size': {
+        const sizes = target.closest('.pickup-article').querySelector('.pickup-sizes');
+        sizes.insertAdjacentHTML('beforeend', pickupRow());
+        sizes.lastElementChild.querySelector('input').focus();
+        updatePickupSummary();
+        break;
+      }
+      case 'pickup-remove-size':
+      case 'pickup-remove-article':
+        target.closest(action === 'pickup-remove-size' ? '.pickup-size' : '.pickup-article').remove();
+        updatePickupSummary();
+        break;
       case 'shop': modal('Витрина', '<p class="hint">Появится позже.</p>'); break;
       case 'close': dialog.close(); break;
       case 'shipped':
@@ -468,7 +728,7 @@ document.addEventListener('click', async event => {
 
 document.addEventListener('submit', async event => {
   const form = event.target;
-  if (!['login', 'grant', 'reserve', 'movement', 'pickup', 'message'].includes(form.id)) return;
+  if (!['login', 'grant', 'reserve', 'movement', 'pickup', 'pickup-complete', 'trade-give', 'trade-entry', 'message'].includes(form.id)) return;
   event.preventDefault();
   const inputs = Object.fromEntries(new FormData(form));
   const submit = event.submitter || form.querySelector('button');
@@ -515,23 +775,73 @@ document.addEventListener('submit', async event => {
           const item = next.products.find(product => product.id === inputs.product);
           const quantity = item.sizes[inputs.size];
           if (!Number.isSafeInteger(qty) || qty <= 0 || !Number.isSafeInteger(quantity + qty) ||
-              (!receipt && qty > available(next, item, inputs.size))) throw new Error('Проверьте размер и количество.');
+              (!receipt && qty > available(next, item, inputs.size)) ||
+              (receipt && qty > tradeReceiptLimit(next, item))) throw new Error('Проверьте размер и количество.');
           item.sizes[inputs.size] += receipt ? qty : -qty;
-          if (!receipt) (next.fbs ||= []).push({ product: item.id, size: inputs.size, qty, date: date() });
+          if (receipt) recordTradeReceipt(next, item, qty);
+          else (next.fbs ||= []).push({ product: item.id, size: inputs.size, qty, date: date() });
         });
         dialog.close();
         render();
         notify(receipt ? 'Приход учтён' : 'Передача FBS учтена');
         break;
       }
+      case 'trade-give': {
+        if (!editable() || !products().some(item => item.id === inputs.product)) return;
+        let id;
+        await commit(next => { id = giveGoods(next, { ...inputs, qty:Number(inputs.qty), price:kopecks(inputs.price) }, account); });
+        render();
+        tradeDetail(id);
+        notify('Товар учтён у получателя');
+        break;
+      }
+      case 'trade-entry': {
+        if (!editable()) return;
+        const { id, mode } = form.dataset;
+        await commit(next => {
+          if (mode === 'return') returnGoods(next, id, Number(inputs.qty), account);
+          else if (mode === 'payment') recordTradePayment(next, id, { day:inputs.day, amount:kopecks(inputs.amount) }, account);
+          else recordTradeEvent(next, id, { ...inputs, qty:Number(inputs.qty) }, account);
+        });
+        render();
+        tradeDetail(id);
+        notify('Операция записана');
+        break;
+      }
       case 'pickup': {
         if (!editable()) return;
         const origin = inputs.origin.trim();
-        const cargo = inputs.cargo.trim();
-        if (!origin || !cargo) throw new Error('Укажите адрес и описание груза.');
-        await commit(next => next.pickups.unshift({ owner: account === 'lead' ? inputs.owner : account, origin, cargo, date: date() }));
-        pickup();
+        const owner = account === 'lead' ? inputs.owner : account;
+        const articles = readPickupArticles(form);
+        if (!clients.includes(owner) || !origin || !inputs.scheduled || !Number.isFinite(Date.parse(inputs.scheduled))) {
+          throw new Error('Проверьте магазин, адрес и дату вывоза.');
+        }
+        if (articles.some(article => !article.sku || !validCount(article.perBox) ||
+            article.sizes.some(row => !row.size || !validCount(row.quantity)))) {
+          throw new Error('Для каждого артикула заполните размеры, количество и штук в коробе.');
+        }
+        if (new Set(articles.map(article => article.sku.toUpperCase())).size !== articles.length) {
+          throw new Error('Добавьте разные размеры одного артикула в одну позицию.');
+        }
+        await commit(next => next.pickups.unshift({ id: crypto.randomUUID(), owner, origin, scheduled: inputs.scheduled,
+          cargo: inputs.cargo.trim(), articles, date: date() }));
+        pickupList();
         notify('Заявка на вывоз сохранена');
+        break;
+      }
+      case 'pickup-complete': {
+        if (!canCompletePickup()) return;
+        const id = form.dataset.id;
+        const comment = inputs.comment.trim();
+        if (inputs.collected !== 'on' || !['match', 'mismatch'].includes(inputs.condition)) throw new Error('Отметьте вывоз и результат проверки.');
+        if (inputs.condition === 'mismatch' && !comment) throw new Error('Опишите расхождения в комментарии.');
+        await commit(next => {
+          const item = next.pickups.find((request, index) => (request.id || `legacy-${next.pickups.length - index}`) === id);
+          if (!item || item.completed) throw new Error('Заявка уже завершена или недоступна.');
+          item.completed = { date: date(), condition: inputs.condition, comment };
+        });
+        pickupList();
+        notify('Заявка перемещена в историю');
         break;
       }
       case 'message': {
@@ -558,6 +868,7 @@ document.addEventListener('submit', async event => {
 });
 
 document.addEventListener('input', event => {
+  if (event.target.form?.id === 'pickup' && event.target.dataset.field) updatePickupSummary();
   if (event.target.id === 'catalog-search') {
     catalogQuery = event.target.value;
     document.querySelector('#catalog-list').innerHTML = catalogList();
@@ -570,6 +881,9 @@ document.addEventListener('input', event => {
 
 document.addEventListener('change', async event => {
   const input = event.target;
+  if (input.id === 'trade-month') updateTradeMonth();
+  if (input.form?.id === 'trade-give' && input.name === 'product') tradeGiveChoices();
+  if (input.form?.id === 'trade-give' && input.name === 'size') tradeGiveLimit();
   if (input.id === 'catalog-status') {
     catalogStatus = input.value;
     document.querySelector('#catalog-list').innerHTML = catalogList();
