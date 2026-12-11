@@ -1,7 +1,7 @@
 const prefix = `fulltaur-shell:${self.registration.scope}:`;
-const cacheName = `${prefix}v9`;
-const shell = ['./', './index.html', './style.css', './app.js', './model.js',
-  './manifest.webmanifest', './assets/icon-192.png', './assets/icon-512.png', './assets/process.webp'];
+const cacheName = `${prefix}v10`;
+const shell = ['./', './index.html', './style.css?v=10', './app.js?v=10', './model.js',
+  './manifest.webmanifest?v=10', './assets/icon-192.png?v=10', './assets/icon-512.png?v=10', './assets/process.webp', './assets/brand-mark.webp'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)).then(() => self.skipWaiting()));
@@ -15,7 +15,12 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   const request = event.request;
-  if (request.method !== 'GET' || !shell.some(path => new URL(path, self.registration.scope).href === request.url)) return;
+  const url = new URL(request.url);
+  url.hash = '';
+  const scope = new URL(self.registration.scope);
+  const home = request.mode === 'navigate' && url.origin === scope.origin &&
+    [scope.pathname, new URL('./index.html', scope).pathname].includes(url.pathname);
+  if (request.method !== 'GET' || (!home && !shell.some(path => new URL(path, scope).href === url.href))) return;
   event.respondWith(caches.open(cacheName).then(async cache => {
     if (request.mode === 'navigate') {
       try {

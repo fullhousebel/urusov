@@ -52,8 +52,12 @@ let catalogQuery = '';
 let catalogStatus = '';
 let channelId = 'ozon';
 let timer;
-const tabs = { home: ['home', 'Главная'], stock: ['box', 'Склад'], fbo: ['clipboard', 'Заявки FBO'], ozon: ['shop', 'Ozon'], chats: ['chat', 'Чаты'] };
-const current = () => Object.hasOwn(tabs, location.hash.slice(1)) ? location.hash.slice(1) : 'home';
+const tabs = { home: ['home', 'Главная'], stock: ['box', 'Склад'], fbo: [null, 'Поставки'], platforms: ['shop', 'Площадки'], chats: ['chat', 'Чаты'] };
+const current = () => {
+  const page = location.hash.slice(1);
+  if (page === 'ozon') return 'platforms';
+  return Object.hasOwn(tabs, page) ? page : 'home';
+};
 const owns = owner => account === 'lead' || owner === account;
 const editable = () => Boolean(identity) && !viewOnly;
 const products = () => state.products.filter(item => owns(item.owner) && item.market === state.market);
@@ -95,21 +99,26 @@ const statePill = status => `<span class="pill ${status}">${statuses[status]}</s
 
 const sectionTitle = title => `<h2 class="section-title">${title}</h2>`;
 
+const cycleStages = {
+  pickup: ['Вывоз', 'Забираем груз по указанному адресу: с производства, со склада или из другой точки. Привозим его на склад «УРУСОВ».'],
+  intake: ['Приёмка', 'На складе пересчитываем товар и размещаем его на хранение. Свободный остаток виден в разделе «Склад».'],
+  packing: ['Упаковка', 'Собираем, упаковываем и маркируем товар по требованиям Ozon или Wildberries.'],
+  dispatch: ['Отгрузка', 'Передаём заказы в доставку по FBS или отвозим поставки на склад маркетплейса по FBO.'],
+};
 function welcome(action) {
-  return `<section class="welcome card"><p class="welcome-context">Главная <span>·</span> Демо</p>
-    <h1>Фулфилмент для<br>маркетплейсов</h1>
-    <p class="welcome-copy">Заберём товар, примем на склад, упакуем и доставим в Ozon и Wildberries.</p>
-    ${action}</section>`;
+  return `<section class="welcome welcome-compact"><div class="welcome-content">
+    <h1>Фулфилмент для маркетплейсов</h1>
+    ${action}</div></section>`;
 }
 
 function home() {
   const visible = account === identity ? visibleClients() : [];
-  const pickupAction = button('Заявка на вывоз', 'pickup', 'truck');
-  return `${account === 'lead' ? welcome(pickupAction) : `<section class="welcome card"><p class="welcome-context">Главная <span>·</span> ${viewOnly ? 'Режим просмотра' : 'Кабинет'}</p>
-    <h1>${accounts[account].name}</h1><p class="welcome-copy">Твои остатки, поставки и заявки в одном месте.</p>${pickupAction}</section>`}
-    ${visible.length ? `${sectionTitle(identity === 'lead' ? 'Рабочие кабинеты' : 'Кабинеты с доступом') }
-    <div class="client-list">${visible.map(id => `<button class="client card" data-action="account:${id}">${avatar(id)}<span><strong>${accounts[id].name}</strong><small>${accounts[id].role}</small></span>${icon('chevron', 17)}</button>`).join('')}</div>` : ''}
-    <button class="card shop" data-action="shop"><span class="tile blue">${icon('shop')}</span><strong>Витрина</strong><span class="pill">Появится позже</span></button>`;
+  const pickupAction = button('Забрать груз', 'pickup', 'truck');
+  return `${account === 'lead' ? welcome(pickupAction) : `<section class="welcome"><div class="welcome-content">
+    <p class="welcome-context">${viewOnly ? 'Режим просмотра' : 'Кабинет'}</p><h1>${accounts[account].name}</h1>
+    <p class="welcome-copy">Твои остатки, поставки и заявки в одном месте.</p>${pickupAction}</div></section>`}
+    ${visible.length ? `<section class="cabinet-section">${sectionTitle(identity === 'lead' ? 'Рабочие кабинеты' : 'Кабинеты с доступом')}
+    <div class="client-list">${visible.map(id => `<button class="client" data-action="account:${id}">${avatar(id)}<span><strong>${accounts[id].name}</strong><small>${accounts[id].role}</small></span>${icon('chevron', 17)}</button>`).join('')}</div></section>` : ''}`;
 }
 
 function stock() {
@@ -140,14 +149,17 @@ function stockList() {
   }).join('') || empty('Товары не найдены.');
 }
 
-const ozonExamples = {
-  mats: { size: 'M', option: 'M · графит', active: true, fbs: 30, fbo: 12 },
-  clean: { size: '500 мл', option: '500 мл', active: true, fbs: 0, fbo: 27 },
-  hood: { size: 'L', option: 'L · чёрный', active: false, fbs: 0, fbo: 0 },
+const marketplaceExamples = {
+  mats: { option: 'M · графит', active: true, fbs: 30, fbo: 12 },
+  clean: { option: '500 мл', active: true, fbs: 0, fbo: 27 },
+  hood: { option: 'L · чёрный', active: false, fbs: 0, fbo: 0 },
+  'mats-wb': { option: 'M · чёрный', active: true, fbs: 28, fbo: 14 },
+  foam: { option: '500 мл', active: true, fbs: 16, fbo: 0 },
+  shirt: { option: 'M', active: true, fbs: 0, fbo: 0 },
 };
 
 function catalog() {
-  return `<div class="page-head"><h1>Товары на Ozon</h1><p class="hint">Демо-данные. FBS и FBO показывают доступность на Ozon, КЧР — свободный остаток склада «УРУСОВ».</p></div>
+  return `${pageHead('Товары на площадках')}<p class="hint catalog-note">Демо-данные. FBS и FBO — доступность товара на выбранной площадке.</p>
     <div class="catalog-filters">
       <label class="search">${icon('search', 18)}<input id="catalog-search" type="search" aria-label="Поиск по каталогу" placeholder="Модель или артикул" value="${escape(catalogQuery)}"></label>
       <select id="catalog-status" aria-label="Статус товара">${[['','Все статусы'],['live','В продаже'],['empty','Нет в наличии'],['hidden','Карточка скрыта']].map(([value,label]) =>
@@ -156,22 +168,22 @@ function catalog() {
 }
 
 function catalogList() {
-  const entries = state.products.filter(item => owns(item.owner) && item.market === 'ozon' && ozonExamples[item.id]);
+  const entries = state.products.filter(item => owns(item.owner) && item.market === state.market && marketplaceExamples[item.id]);
   const query = catalogQuery.trim().toLowerCase();
-  return entries.filter(item => [item.name, item.sku, ozonExamples[item.id].option].some(value => value.toLowerCase().includes(query))).map(item => {
-      const offer = ozonExamples[item.id];
+  return entries.filter(item => [item.name, item.sku, marketplaceExamples[item.id].option].some(value => value.toLowerCase().includes(query))).map(item => {
+      const offer = marketplaceExamples[item.id];
       const status = !offer.active ? 'hidden' : offer.fbs > 0 || offer.fbo > 0 ? 'live' : 'empty';
       if (catalogStatus && catalogStatus !== status) return '';
       const label = { live: 'В продаже', empty: 'Нет в наличии', hidden: 'Карточка скрыта' }[status];
       return `<article class="card offer"><div class="offer-head"><div><strong>${escape(item.name)}</strong>
         <small>${escape(offer.option)} · ${escape(item.sku)} · ${accounts[item.owner].name}</small></div>
         <span class="pill ${status === 'live' ? 'shipped' : ''}">${label}</span></div>
-        <dl><div><dt>Ozon FBS</dt><dd>${offer.fbs} шт.</dd></div><div><dt>Ozon FBO</dt><dd>${offer.fbo} шт.</dd></div><div><dt>Свободно в КЧР</dt><dd>${available(state, item, offer.size)} шт.</dd></div></dl></article>`;
+        <dl><div><dt>FBS</dt><dd>${offer.fbs} шт.</dd></div><div><dt>FBO</dt><dd>${offer.fbo} шт.</dd></div></dl></article>`;
     }).join('') || empty('Товары не найдены.');
 }
 
 function fbo() {
-  return `${pageHead('Заявки FBO', editable() ? button('Из остатков', 'reserve', 'plus') : '')}
+  return `${pageHead('Поставки FBO', editable() ? button('Из остатков', 'reserve', 'plus') : '')}
     <div class="actions">${button('Журнал отгрузок', 'report', 'clipboard', 'secondary')}</div>
     <section class="card panel"><div class="list-head"><h2>Поставки · ${markets[state.market]}</h2></div>
     ${orders().map(order => {
@@ -194,15 +206,18 @@ function chats() {
 
 function render() {
   const page = current();
-  const theme = !identity || page === 'home' ? 'brand' : page === 'ozon' ? 'ozon' :
+  const theme = !identity || page === 'home' ? 'brand' :
     page === 'chats' ? channelId : state.market;
   document.documentElement.dataset.market = theme;
   document.documentElement.dataset.page = identity ? page : 'login';
   document.querySelector('.top').hidden = Boolean(identity) && page !== 'home';
-  document.querySelector('meta[name="theme-color"]').content = theme === 'ozon' ? '#0c182b' : theme === 'wb' ? '#1b1027' : '#0e231d';
+  document.querySelector('meta[name="theme-color"]').content = theme === 'brand' ? '#0b241c' : '#f7efe5';
   document.querySelector('#work-flow').innerHTML = !identity || page === 'home' ? `
     <img class="process-art" src="./assets/process.webp" width="1100" height="367" alt="">
-    <ol>${['Вывоз', 'Приёмка', 'Упаковка', 'Отгрузка'].map(label => `<li>${label}</li>`).join('')}</ol>` : '';
+    <ol>${Object.entries(cycleStages).map(([id, [label]]) =>
+      `<li><button type="button" class="cycle-stage" data-action="stage:${id}" aria-haspopup="dialog">${label}</button></li>`).join('')}</ol>` : '';
+  document.querySelector('#showcase').innerHTML = identity && page === 'home' ?
+    `<button class="shop" data-action="shop">${icon('shop', 17)}<strong>Витрина</strong><small>Появится позже</small>${icon('chevron', 14)}</button>` : '';
   if (!identity) {
     document.querySelector('#account').innerHTML = '';
     document.querySelector('#navigation').innerHTML = '';
@@ -211,8 +226,8 @@ function render() {
   }
   document.querySelector('#account').innerHTML = `<button class="account" data-action="account:${account}">${avatar(account)}<span><strong>${accounts[account].name}</strong><small>${viewOnly ? 'Просмотр' : accounts[account].role}</small></span>${icon('down', 15)}</button>`;
   document.querySelector('#navigation').innerHTML = Object.entries(tabs).map(([id, [symbol, title]]) =>
-    `<a href="#${id}" ${id === page ? 'aria-current="page"' : ''}>${icon(symbol, 21)}<span>${title}</span></a>`).join('');
-  main.innerHTML = { home, stock, fbo, ozon: catalog, chats }[page]();
+    `<a href="#${id}" ${id === page ? 'aria-current="page"' : ''}>${symbol ? icon(symbol, 21) : '<strong class="nav-fbo">ФБО</strong>'}<span>${title}</span></a>`).join('');
+  main.innerHTML = { home, stock, fbo, platforms: catalog, chats }[page]();
   const messages = main.querySelector('.messages');
   if (messages) messages.scrollTop = messages.scrollHeight;
 }
@@ -357,11 +372,11 @@ function finance() {
 }
 
 function pickup() {
-  modal('Заявки на вывоз груза', `${editable() ? `<form id="pickup" class="pickup-form">${account === 'lead' ? `<label>Селлер<select name="owner">${Object.entries(accounts).filter(([id]) => id !== 'lead').map(([id, item]) =>
+  modal('Вывоз груза', `${editable() ? `<form id="pickup" class="pickup-form">${account === 'lead' ? `<label>Селлер<select name="owner">${Object.entries(accounts).filter(([id]) => id !== 'lead').map(([id, item]) =>
     `<option value="${id}">${item.name}</option>`).join('')}</select></label>` : ''}
-    <label>Город или адрес вывоза<input name="origin" maxlength="150" required placeholder="Например, Черкесск, ул. Ленина, 10"></label>
+    <label>Откуда забрать груз<input name="origin" maxlength="150" required placeholder="Например, Черкесск, ул. Ленина, 10"></label>
     <label>Груз и комментарий<textarea name="cargo" maxlength="400" required placeholder="Количество коробок, удобное время"></textarea></label>
-    <button class="primary full">Сохранить заявку</button></form>` : ''}
+    <button class="primary full">Отправить заявку на вывоз</button></form>` : ''}
     ${state.pickups.filter(item => owns(item.owner)).map(item => `<div class="finance-row"><div><strong>${escape(item.origin)}</strong><small>${accounts[item.owner].name} · ${escape(item.cargo)}</small></div><span class="pill reserved">Новая</span></div>`).join('') || empty('Заявок на вывоз пока нет.')}`);
 }
 
@@ -392,6 +407,11 @@ document.addEventListener('click', async event => {
         render();
         break;
       case 'account': profile(id); break;
+      case 'stage': {
+        const stage = cycleStages[id];
+        if (stage) modal(stage[0], `<p class="cycle-explanation">${stage[1]}</p>`);
+        break;
+      }
       case 'begin-login':
         if (!identity) modal('Вход в «УРУСОВ»', loginForm());
         break;
