@@ -1,7 +1,7 @@
 const prefix = `fulltaur-shell:${self.registration.scope}:`;
-const cacheName = `${prefix}v11`;
+const cacheName = `${prefix}v12`;
 const shell = ['./', './index.html', './style.css?v=11', './app.js?v=11', './model.js',
-  './manifest.webmanifest?v=10', './assets/icon-192.png?v=10', './assets/icon-512.png?v=10', './assets/process.webp', './assets/brand-mark.webp'];
+  './manifest.webmanifest?v=12', './assets/icon-192.png?v=12', './assets/icon-512.png?v=12', './assets/process.webp', './assets/brand-mark.webp?v=12'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)).then(() => self.skipWaiting()));
