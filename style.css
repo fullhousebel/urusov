@@ -41,7 +41,7 @@ main,.top-inner,.shop { width:min(var(--width),calc(100% - max(28px, env(safe-ar
 .cycle-stage:active::before { background:#fff0d4; }
 .cycle-explanation { color:var(--muted); line-height:1.55; }
 .welcome-compact { padding:clamp(12px,3.8vw,22px); }
-.welcome-compact h1 { margin-bottom:8px; font-size:clamp(22px,6.2vw,34px); }
+.welcome-compact h1 { margin-bottom:8px; font-size:clamp(19px,4.7vw,25px); font-weight:650; letter-spacing:-.02em; }
 .top-inner,.account,.page-title,.offer-head,.dialog-head { display:flex; align-items:center; justify-content:space-between; gap:9px; }
 .top-inner { padding:9px 0 2px; color:var(--ink); }
 .brand-location { display:flex; align-items:center; gap:9px; min-width:0; }

@@ -107,7 +107,7 @@ const cycleStages = {
 };
 function welcome(action) {
   return `<section class="welcome welcome-compact"><div class="welcome-content">
-    <h1>Фулфилмент для маркетплейсов</h1>
+    <h1>Fulfillment Урусов</h1>
     ${action}</div></section>`;
 }
 
