@@ -1,6 +1,6 @@
-import { accounts, markets, statuses, initial, sum, date, reserved, available, reserve, changeOrder } from './model.js';
+import { accounts, markets, statuses, initial, sum, date, reserved, available, reserve, changeOrder } from './model.js?v=18';
 import { trades, tradeEvents, ownGoods, giveGoods, involved, returnGoods, recordTradeEvent,
-  recordTradePayment, tradeReceiptLimit, recordTradeReceipt, tradeAmount } from './trade.js';
+  recordTradePayment, tradeReceiptLimit, recordTradeReceipt, tradeAmount } from './trade.js?v=18';
 
 const icons = {
   home: '<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/>',
@@ -188,6 +188,8 @@ function catalogList() {
     }).join('') || empty('Товары не найдены.');
 }
 
+const orderDestination = order => order.cluster || order.destination || 'Без назначения';
+
 function fbo() {
   return `${pageHead('Заявки ФБО', editable() ? button('Создать заявку', 'reserve', 'plus') : '')}
     <div class="actions">${button('Журнал отгрузок', 'report', 'clipboard', 'secondary')}</div>
@@ -195,7 +197,7 @@ function fbo() {
     ${orders().map(order => {
       const product = state.products.find(item => item.id === order.product);
       return `<button class="card stock-row order-row" data-action="order:${order.id}"><span class="tile blue">${icon('clipboard', 20)}</span>
-        <span class="product"><strong>#${order.id} · ${escape(order.destination)}</strong><small>${account === 'lead' ? accounts[product.owner].name + ' · ' : ''}${escape(product.name)} · ${escape(order.size)} · ${order.qty} шт.</small></span>
+        <span class="product"><strong>#${order.id} · ${escape(orderDestination(order))}</strong><small>${account === 'lead' ? accounts[product.owner].name + ' · ' : ''}${escape(product.name)} · ${escape(order.size)} · ${order.qty} шт.${order.method ? ' · ' + escape(order.method) : ''}</small></span>
         ${statePill(order.status)}${icon('chevron', 16)}</button>`;
     }).join('') || empty('Заявок пока нет.')}</section>`;
 }
@@ -329,7 +331,9 @@ function reserveForm(id) {
     <fieldset class="size-picker"><legend>Размер · свободно на складе</legend><div id="reserve-sizes"></div></fieldset>
     <div class="hint" id="available" aria-live="polite"></div>
     <label>Количество, шт.<input name="qty" type="number" min="1" step="1" value="1" required></label>
-    <label>Пункт назначения<input name="destination" placeholder="Город или склад" maxlength="100" required></label>
+    <label>Способ поставки<input name="method" placeholder="Например, напрямую или кросс-докинг" maxlength="100" required></label>
+    <label>Кластер<input name="cluster" placeholder="Как указан на площадке" maxlength="100" required></label>
+    <label>Склад назначения · если известен<input name="destination" placeholder="Название склада" maxlength="100"></label>
     <button class="primary full">Отправить заявку и зарезервировать</button></form>`);
   fillSizes();
 }
@@ -366,7 +370,11 @@ function orderDetails(id) {
   if (!order) return;
   const product = state.products.find(item => item.id === order.product);
   modal(`Поставка #${id}`, `<dl class="details"><dt>Статус</dt><dd>${statePill(order.status)}</dd><dt>Товар</dt><dd>${escape(product.name)} · ${escape(order.size)}</dd>
-    <dt>Количество</dt><dd>${order.qty} шт.</dd><dt>Назначение</dt><dd>${escape(order.destination)}</dd><dt>Создана</dt><dd>${escape(order.created)}</dd>
+    <dt>Количество</dt><dd>${order.qty} шт.</dd>
+    ${order.method ? `<dt>Способ поставки</dt><dd>${escape(order.method)}</dd>` : ''}
+    ${order.cluster ? `<dt>Кластер</dt><dd>${escape(order.cluster)}</dd>` : ''}
+    ${order.destination ? `<dt>${order.cluster ? 'Склад назначения' : 'Назначение'}</dt><dd>${escape(order.destination)}</dd>` : ''}
+    <dt>Создана</dt><dd>${escape(order.created)}</dd>
     ${order.shipped ? `<dt>Дата отгрузки</dt><dd>${escape(order.shipped)}</dd>` : ''}</dl>
     ${editable() && order.status === 'reserved' ? `<div class="actions">${button('Отметить отгрузку', `shipped:${id}`, 'truck')}${button('Снять резерв', `canceled:${id}`, null, 'secondary')}</div>` : ''}`);
 }
@@ -628,7 +636,7 @@ function report() {
 function updateReport() {
   const month = dialog.querySelector('#report-month').value;
   dialog.querySelector('#report-list').innerHTML = orders().filter(order => order.status === 'shipped' && order.shipped.startsWith(month))
-    .map(order => `<div class="finance-row"><div><strong>#${order.id} · ${escape(order.destination)}</strong><small>${escape(order.shipped)}</small></div><strong>${order.qty} шт.</strong></div>`).join('') || empty('За этот месяц отгрузок нет.');
+    .map(order => `<div class="finance-row"><div><strong>#${order.id} · ${escape(orderDestination(order))}</strong><small>${escape(order.shipped)}${order.method ? ` · ${escape(order.method)}` : ''}</small></div><strong>${order.qty} шт.</strong></div>`).join('') || empty('За этот месяц отгрузок нет.');
 }
 
 document.addEventListener('click', async event => {

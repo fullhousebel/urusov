@@ -1,4 +1,4 @@
-import { accounts, available, date, sum } from './model.js';
+import { accounts, available, date, sum } from './model.js?v=18';
 
 export const trades = state => state.trades || [];
 export const tradeEvents = state => state.tradeEvents || [];

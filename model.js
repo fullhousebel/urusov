@@ -39,14 +39,18 @@ export const reserved = (state, product, size) => sum(state.orders
   .map(order => order.qty));
 export const available = (state, product, size) => product.sizes[size] - reserved(state, product.id, size);
 
-export function reserve(state, { product: id, size, qty, destination }) {
+export function reserve(state, { product: id, size, qty, method, cluster, destination = '' }) {
   const product = state.products.find(item => item.id === id);
   if (!product || !Object.hasOwn(product.sizes, size) || !Number.isSafeInteger(qty) ||
-      qty < 1 || qty > available(state, product, size) || !destination.trim()) {
-    throw new Error('Проверьте размер, количество и пункт назначения.');
+      qty < 1 || qty > available(state, product, size)) {
+    throw new Error('Проверьте товар, размер и количество.');
+  }
+  const route = [method, cluster, destination].map(value => typeof value === 'string' ? value.trim() : '');
+  if (!route[0] || !route[1] || route.some(value => value.length > 100)) {
+    throw new Error('Укажите способ поставки и кластер.');
   }
   state.orders.unshift({ id: String(Math.max(100, ...state.orders.map(order => Number(order.id))) + 1),
-    product: id, size, qty, destination: destination.trim(), status: 'reserved', created: date() });
+    product: id, size, qty, method: route[0], cluster: route[1], destination: route[2], status: 'reserved', created: date() });
 }
 
 export function changeOrder(state, id, status) {
