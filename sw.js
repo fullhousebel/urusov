@@ -1,6 +1,6 @@
 const prefix = `fulltaur-shell:${self.registration.scope}:`;
-const cacheName = `${prefix}v15`;
-const shell = ['./', './index.html', './style.css?v=15', './app.js?v=15', './model.js', './trade.js',
+const cacheName = `${prefix}v16`;
+const shell = ['./', './index.html', './style.css?v=16', './app.js?v=16', './model.js', './trade.js',
   './manifest.webmanifest?v=14', './assets/icon-192.png?v=14', './assets/icon-512.png?v=14', './assets/icon-maskable-512.png?v=14', './assets/fonts/BebasNeue-Regular.ttf', './assets/fonts/BebasNeue-Bold.ttf', './assets/process.webp', './assets/brand-mark.webp?v=12'];
 
 self.addEventListener('install', event => {

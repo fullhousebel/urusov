@@ -115,10 +115,10 @@ function welcome(action) {
 
 function home() {
   const visible = account === identity ? visibleClients() : [];
-  const pickupAction = button('Забрать груз', 'pickup', 'truck', 'primary pickup-action');
-  return `${account === 'lead' ? welcome(pickupAction) : `<section class="welcome"><div class="welcome-content">
+  const reserveAction = editable() ? button('Создать заявку ФБО', 'reserve', 'plus') : '';
+  return `${account === 'lead' ? welcome(reserveAction) : `<section class="welcome"><div class="welcome-content">
     <p class="welcome-context">${viewOnly ? 'Режим просмотра' : 'Кабинет'}</p><h1>${accounts[account].name}</h1>
-    <p class="welcome-copy">Твои остатки, поставки и заявки в одном месте.</p>${pickupAction}</div></section>`}
+    <p class="welcome-copy">Твои остатки, поставки и заявки в одном месте.</p>${reserveAction}</div></section>`}
     ${visible.length ? `<section class="cabinet-section">${sectionTitle(identity === 'lead' ? 'Рабочие кабинеты' : 'Кабинеты с доступом')}
     <div class="client-list">${visible.map(id => `<button class="client" data-action="account:${id}">${avatar(id)}<span><strong>${accounts[id].name}</strong><small>${accounts[id].role}</small></span>${icon('chevron', 17)}</button>`).join('')}</div></section>` : ''}`;
 }
@@ -136,7 +136,9 @@ function stock() {
       <div class="card metric"><span>Передано в доставку FBS</span><strong>${fmt.format(dispatched)} шт.</strong></div>
       <button data-action="finance" class="card metric"><span>Финансы и оплата ${icon('chevron', 15)}</span><strong class="balance">${money(balance)}</strong><small>К оплате · все площадки</small></button>
     </div>
-    <div class="actions trade-stock-actions">${editable() ? button('Дать товар', 'trade-give', 'plus', 'secondary') : ''}
+    <div class="actions stock-actions">${editable()
+      ? button('Заказать вывоз', 'pickup', 'truck', 'secondary') + button('Дать товар', 'trade-give', 'plus', 'secondary')
+      : button('Заявки на вывоз', 'pickup-list', 'truck', 'secondary')}
       ${button('История передач', 'trade-list', 'clipboard', 'secondary')}</div>
     <div class="list-head">${sectionTitle('Остатки по моделям')}</div>
     <label class="search">${icon('search', 18)}<input id="stock-search" type="search" placeholder="Поиск по названию или SKU" aria-label="Поиск по товарам" value="${escape(search)}"></label>
@@ -318,7 +320,7 @@ function reserveForm(id) {
   if (!editable()) return;
   const items = products().filter(product => Object.keys(product.sizes).some(size => available(state, product, size) > 0));
   if (!items.length) return modal('Новая заявка ФБО', empty('Нет свободного остатка для резервирования.'));
-  modal('Новая заявка ФБО', `<form id="reserve">
+  modal('Новая заявка ФБО', `<p class="hint">Площадка · ${markets[state.market]}</p><form id="reserve">
     <label>Товар · свободный остаток<select name="product">${items.map(item => {
       const free = sum(Object.keys(item.sizes).map(size => available(state, item, size)));
       const owner = account === 'lead' ? `${accounts[item.owner].name} · ` : '';
@@ -532,7 +534,7 @@ function pickupArticle() {
 
 function pickup() {
   if (!editable()) return pickupList();
-  modal('Забрать груз', `<div class="pickup-actions">${button('Заявки и история', 'pickup-list', 'clipboard', 'secondary')}</div>
+  modal('Заказать вывоз', `<div class="pickup-actions">${button('Заявки и история', 'pickup-list', 'clipboard', 'secondary')}</div>
     <form id="pickup" class="pickup-form">${account === 'lead' ? `<label>Для какого магазина<select name="owner" required>
     <option value="">Выберите магазин</option>${clients.map(id => `<option value="${id}">${accounts[id].name}</option>`).join('')}</select></label>`
     : `<p class="hint">Магазин · ${accounts[account].name}</p>`}

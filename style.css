@@ -230,4 +230,4 @@ dialog .size-choice { display:block; position:relative; margin:0; cursor:pointer
 dialog .pickup-check { display:flex; align-items:center; gap:8px; min-height:44px; }
 .pickup-check input { width:20px; min-height:20px; accent-color:var(--action); }
 
-.trade-stock-actions { margin-top:11px; }
+.stock-actions { margin-top:11px; }
