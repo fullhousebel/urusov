@@ -26,7 +26,7 @@ const icons = {
 const icon = (name, size = 22) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const fmt = new Intl.NumberFormat('ru-RU');
-const money = amount => `${fmt.format(amount)} ₽`;
+const money = amount => `${fmt.format(amount)} руб.`;
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#dialog');
 const toast = document.querySelector('#toast');
@@ -193,7 +193,7 @@ function fbo() {
     ${orders().map(order => {
       const product = state.products.find(item => item.id === order.product);
       return `<button class="card stock-row order-row" data-action="order:${order.id}"><span class="tile blue">${icon('clipboard', 20)}</span>
-        <span class="product"><strong>№ ${order.id} · ${escape(order.destination)}</strong><small>${account === 'lead' ? accounts[product.owner].name + ' · ' : ''}${escape(product.name)} · ${escape(order.size)} · ${order.qty} шт.</small></span>
+        <span class="product"><strong>#${order.id} · ${escape(order.destination)}</strong><small>${account === 'lead' ? accounts[product.owner].name + ' · ' : ''}${escape(product.name)} · ${escape(order.size)} · ${order.qty} шт.</small></span>
         ${statePill(order.status)}${icon('chevron', 16)}</button>`;
     }).join('') || empty('Заявок пока нет.')}</section>`;
 }
@@ -219,7 +219,7 @@ function render() {
   document.querySelector('#work-flow').innerHTML = !identity || page === 'home' ? `
     <img class="process-art" src="./assets/process.webp" width="1100" height="367" alt="">
     <ol>${Object.entries(cycleStages).map(([id, [label]]) =>
-      `<li><span class="cycle-label">${label}</span><button type="button" class="cycle-info" data-action="stage:${id}" aria-label="Об этапе «${label}»" aria-haspopup="dialog"><span aria-hidden="true">i</span></button></li>`).join('')}</ol>` : '';
+      `<li><span class="cycle-label">${label}</span><button type="button" class="cycle-info" data-action="stage:${id}" aria-label="Об этапе «${label}»" aria-haspopup="dialog"><span aria-hidden="true"></span></button></li>`).join('')}</ol>` : '';
   document.querySelector('#showcase').innerHTML = identity && page === 'home' ?
     `<button class="shop" data-action="shop">${icon('shop', 17)}<strong>Витрина</strong><small>Появится позже</small>${icon('chevron', 14)}</button>` : '';
   if (!identity) {
@@ -284,7 +284,7 @@ function grants() {
   if (identity !== 'lead' || account !== identity) return;
   const options = clients.map(id => `<option value="${id}">${accounts[id].name}</option>`).join('');
   const existing = clients.flatMap(recipient => (state.grants?.[recipient] || []).map(target =>
-    `<div class="finance-row"><div><strong>${accounts[recipient].name} → ${accounts[target].name}</strong><small>Только просмотр</small></div>
+    `<div class="finance-row"><div><strong>${accounts[recipient].name} ${icon('arrow', 13)} ${accounts[target].name}</strong><small>Только просмотр</small></div>
       ${button('Отозвать', `revoke:${recipient}:${target}`, null, 'secondary')}</div>`));
   modal('Доступ к кабинетам', `<form id="grant"><label>Кому открыть доступ<select name="recipient">${options}</select></label>
     <label>Какой кабинет открыть<select name="target">${options}</select></label><button class="primary full">Разрешить просмотр</button></form>
@@ -363,7 +363,7 @@ function orderDetails(id) {
   const order = orders().find(item => item.id === id);
   if (!order) return;
   const product = state.products.find(item => item.id === order.product);
-  modal(`Поставка № ${id}`, `<dl class="details"><dt>Статус</dt><dd>${statePill(order.status)}</dd><dt>Товар</dt><dd>${escape(product.name)} · ${escape(order.size)}</dd>
+  modal(`Поставка #${id}`, `<dl class="details"><dt>Статус</dt><dd>${statePill(order.status)}</dd><dt>Товар</dt><dd>${escape(product.name)} · ${escape(order.size)}</dd>
     <dt>Количество</dt><dd>${order.qty} шт.</dd><dt>Назначение</dt><dd>${escape(order.destination)}</dd><dt>Создана</dt><dd>${escape(order.created)}</dd>
     ${order.shipped ? `<dt>Дата отгрузки</dt><dd>${escape(order.shipped)}</dd>` : ''}</dl>
     ${editable() && order.status === 'reserved' ? `<div class="actions">${button('Отметить отгрузку', `shipped:${id}`, 'truck')}${button('Снять резерв', `canceled:${id}`, null, 'secondary')}</div>` : ''}`);
@@ -395,7 +395,7 @@ function tradeGive() {
     <label>Количество, шт.<input name="qty" type="number" min="1" step="1" required></label>
     <label>Условия<select name="mode"><option value="consignment">На реализацию · оплата по продажам</option><option value="purchase">Продажа магазину · оплата за партию</option></select></label>
     <label>Дата передачи<input name="day" type="date" value="${date()}" max="${date()}" required></label>
-    <label>Цена за штуку, ₽<input name="price" type="number" min="0.01" max="1000000" step="0.01" required></label>
+    <label>Цена за штуку, руб.<input name="price" type="number" min="0.01" max="1000000" step="0.01" required></label>
     <button class="primary full">Дать товар</button></form>`);
   tradeGiveChoices();
 }
@@ -421,7 +421,7 @@ function tradeList() {
   const lines = visibleTrades().slice().reverse().map(trade =>
     `<button class="finance-row pickup-record" type="button" data-action="trade-detail:${trade.id}">
       <span><strong>${escape(trade.name)} · ${escape(trade.size)}</strong>
-      <small>${accounts[trade.supplier].name} → ${accounts[trade.recipient].name} · ${trade.qty} шт. · ${pickupDate(trade.day)} · ${tradeNames[trade.mode]}</small></span>${icon('chevron', 17)}</button>`).join('');
+      <small>${accounts[trade.supplier].name} ${icon('arrow', 13)} ${accounts[trade.recipient].name} · ${trade.qty} шт. · ${pickupDate(trade.day)} · ${tradeNames[trade.mode]}</small></span>${icon('chevron', 17)}</button>`).join('');
   modal('История передач', `<div class="actions">${button('Расчёты','trade-month',null,'secondary')}</div>${lines || empty('Передач пока нет.')}`);
 }
 
@@ -451,12 +451,12 @@ function tradeEntry(mode, id) {
   const titles = { return: 'Вернуть товар', sale: 'Продажа или возврат', payment: 'Записать выплату' };
   const batch = state.products.find(item => item.id === id);
   if (!Object.hasOwn(titles, mode)) return;
-  modal(titles[mode], `<p class="hint">${escape(trade.sku)} · ${accounts[trade.recipient].name} → ${accounts[trade.supplier].name}</p>
+  modal(titles[mode], `<p class="hint">${escape(trade.sku)} · ${accounts[trade.recipient].name} ${icon('arrow', 13)} ${accounts[trade.supplier].name}</p>
     <form id="trade-entry" data-id="${id}" data-mode="${mode}">
     ${mode === 'return' ? `<label>Сколько вернуть, шт.<input name="qty" type="number" min="1"
       max="${Math.min(available(state, batch, trade.size), trade.qty - trade.returned, 999999)}" step="1" required></label>`
     : `<label>Дата операции<input name="day" type="date" value="${date()}" min="${trade.day}" max="${date()}" required></label>
-      ${mode === 'payment' ? '<label>Сумма, ₽<input name="amount" type="number" min="0.01" step="0.01" required></label>'
+      ${mode === 'payment' ? '<label>Сумма, руб.<input name="amount" type="number" min="0.01" step="0.01" required></label>'
       : `<label>Операция<select name="kind"><option value="sale">Продажа покупателю</option><option value="buyer-return">Возврат покупателя</option></select></label>
         <label>Количество, шт.<input name="qty" type="number" min="1" step="1" required></label>`}`}
       <button class="primary full">${mode === 'return' ? 'Вернуть товар' : 'Записать'}</button></form>`);
@@ -499,7 +499,7 @@ function updateTradeMonth() {
   }
   dialog.querySelector('#trade-month-summary').innerHTML = [...pairs.values()].map(pair =>
     `<section class="pickup-summary">
-      <strong>${accounts[pair.trade.recipient].name} → ${accounts[pair.trade.supplier].name}</strong>
+      <strong>${accounts[pair.trade.recipient].name} ${icon('arrow', 13)} ${accounts[pair.trade.supplier].name}</strong>
       <p>Дали за месяц: ${pair.given} шт. · вернули поставщику: ${pair.stockBack} шт.</p>
       <p>Продажи на реализации: ${pair.sold} шт. · возвраты покупателей: ${pair.returned} шт.</p>
       <p>Начислено за месяц: ${tradePrice(pair.accrual)} · выплачено: ${tradePrice(pair.paid)}</p>
@@ -626,7 +626,7 @@ function report() {
 function updateReport() {
   const month = dialog.querySelector('#report-month').value;
   dialog.querySelector('#report-list').innerHTML = orders().filter(order => order.status === 'shipped' && order.shipped.startsWith(month))
-    .map(order => `<div class="finance-row"><div><strong>№ ${order.id} · ${escape(order.destination)}</strong><small>${escape(order.shipped)}</small></div><strong>${order.qty} шт.</strong></div>`).join('') || empty('За этот месяц отгрузок нет.');
+    .map(order => `<div class="finance-row"><div><strong>#${order.id} · ${escape(order.destination)}</strong><small>${escape(order.shipped)}</small></div><strong>${order.qty} шт.</strong></div>`).join('') || empty('За этот месяц отгрузок нет.');
 }
 
 document.addEventListener('click', async event => {
