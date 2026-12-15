@@ -230,3 +230,126 @@ dialog .pickup-check { display:flex; align-items:center; gap:8px; min-height:44p
 .pickup-check input { width:20px; min-height:20px; accent-color:var(--action); }
 
 .stock-actions { margin-top:11px; }
+
+/* Photo treatment for the design preview. */
+html[data-page="home"] .welcome { --scene: url("./assets/photo-home.webp"); }
+html[data-page="stock"] .page-head { --scene: url("./assets/photo-stock.webp"); }
+html[data-page="fbo"] .page-head { --scene: url("./assets/photo-fbo.webp"); }
+html[data-page="home"] .welcome,
+html[data-page="stock"] .page-head,
+html[data-page="fbo"] .page-head {
+  min-height: 225px;
+  padding: clamp(16px, 5vw, 28px);
+  display: grid;
+  align-content: end;
+  justify-items: start;
+  border-radius: 24px;
+  border: 1px solid #674730;
+  background: linear-gradient(180deg, #26160e00 10%, #28180fa0 55%, #26160f 100%), var(--scene) center / cover no-repeat, #302016;
+  color: #fff3e1;
+  box-shadow: 0 12px 26px #39251430;
+}
+html[data-page="home"] .welcome :is(h1, .welcome-copy, .welcome-context),
+html[data-page="stock"] .page-head h1,
+html[data-page="fbo"] .page-head h1 { color: #fff3e1; }
+#navigation a { color: #65432d; }
+#navigation a[aria-current] { color: #382015; background: #e8ceb0; }
+#navigation a::before {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 28px;
+  border-radius: 5px;
+  background: var(--nav-art) center / contain no-repeat;
+  mix-blend-mode: multiply;
+}
+#navigation a > svg { display: none; }
+#navigation a[href="#home"] { --nav-art: url("./assets/photo-icon-home.webp"); }
+#navigation a[href="#stock"] { --nav-art: url("./assets/photo-icon-stock.webp"); }
+#navigation a[href="#fbo"] { --nav-art: url("./assets/photo-icon-fbo.webp"); }
+#navigation a[href="#platforms"] { --nav-art: url("./assets/photo-icon-platforms.webp"); }
+#navigation a[href="#chats"] { --nav-art: url("./assets/photo-icon-chats.webp"); }
+
+dialog .dialog-head {
+  position: sticky;
+  top: -16px;
+  z-index: 3;
+  background: var(--paper);
+  padding-block: 4px;
+  box-shadow: 0 -8px 0 8px var(--paper);
+}
+.dialog-head .icon-button {
+  flex: 0 0 30px;
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+}
+.dialog-head .icon-button svg { width: 14px; height: 14px; }
+.role-picker { padding: 18px; border-radius: 22px; background: var(--paper); }
+.role-picker h2 { margin-bottom: 12px; }
+#navigation a::before { border-radius: 0; mix-blend-mode: normal; }
+
+dialog { background: linear-gradient(160deg, #f8eddb, #fffaf1 45%, #f3e5d2); }
+dialog .dialog-head { background: #f8eddb; box-shadow: 0 -8px 0 8px #f8eddb; }
+dialog .form-group {
+  margin: 14px 0;
+  padding: 8px 13px 12px;
+  min-inline-size: 0;
+  border: 1px solid #e4cdb0;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #f1dfc5, #fff7e9);
+}
+dialog .form-group legend { padding-inline: 5px; font-size: 16px; }
+dialog .check-row { display: flex; align-items: center; gap: 9px; min-height: 36px; }
+dialog .check-row input { width: 18px; min-height: 18px; accent-color: #775234; }
+.fbo-inbox { margin: 14px 0; }
+#navigation a { position: relative; }
+.nav-counter { position: absolute; top: 0; right: 12%; padding: 1px 5px; border-radius: 20px; color: white; background: #874731; }
+.pill.assembling { background: #f2ddba; color: #5a3915; }
+.pill.ready { background: #dce8df; color: #284833; }
+
+html[data-page="home"] .manager-welcome { min-height: 146px; }
+.manager-section { margin: 18px 0; }
+.manager-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.manager-tile {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 5px;
+  min-height: 105px;
+  padding: clamp(10px, 3.5vw, 18px);
+  text-align: left;
+  background: linear-gradient(140deg, #fff8eb, #f1e2cf);
+}
+.manager-tile strong { font-size: clamp(17px, 4.7vw, 22px); line-height: 1.05; }
+.manager-tile span { color: #614631; font-size: 13px; }
+.manager-payments { background: linear-gradient(135deg, #5c3c29, #322018); color: #fff3e1; }
+.manager-payments span { color: #f0d7b6; }
+
+.recipient-list { display: flex; flex-direction: column; gap: 6px; }
+.recipient-row { border: 1px solid #e1ccac; border-radius: 12px; background: #fffaf0; padding: 2px 9px; }
+.recipient-row.selected { order: -1; background: #e0eedf; border-color: #85ab83; }
+.recipient-row .allocation-qty[hidden] { display: none; }
+.shop-directory-row { display: grid; grid-template-columns: auto 1fr auto; }
+.view-banner { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; margin-bottom: 12px; }
+.view-banner small { display: block; }
+#navigation a[href="#shops"] { --nav-art: url("./assets/photo-icon-platforms.webp"); }
+#navigation a[href="#finance"]::before { display: none; }
+#navigation a[href="#finance"] > svg { display: block; }
+
+.top { background: linear-gradient(180deg, #173329, #e1c8a9 67%, #f6eadb 100%); border-radius: 0; box-shadow: none; padding-bottom: 45px; }
+.work-flow::after { height: 19px; background: linear-gradient(#0b241c, #c0aa8c); }
+.top-inner, .warehouse-address, .shop { color: #38281d; }
+.shop { background: #fff4e3b0; }
+html[data-page="home"] .welcome { background-image: linear-gradient(180deg, transparent 12%, #21130865 50%, #211308e6 100%), var(--scene); }
+.order-route { display: block; color: var(--ink); margin-block: 3px; }
+.order-row .product { overflow-wrap: anywhere; }
+.warehouse-shop { margin-bottom: 8px; padding: 11px 13px; }
+.warehouse-shop summary { cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; list-style: none; }
+.warehouse-shop summary::-webkit-details-marker { display: none; }
+.warehouse-shop[open] summary > svg { transform: rotate(90deg); }
+.warehouse-shop small, .finance-shop small { display: block; color: #6b5340; }
+.warehouse-model { margin-top: 9px; padding: 9px 10px; border-radius: 10px; background: #f3e7d7; }
+.finance-shop { margin-bottom: 8px; padding: 12px 15px; }
+.finance-shop-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 6px; overflow-wrap: anywhere; }
+.pill.stock-empty { background: #f5dad4; color: #7b2d26; }

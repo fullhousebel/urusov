@@ -6,7 +6,9 @@ export const accounts = {
 };
 
 export const markets = { ozon: 'Ozon', wb: 'Wildberries' };
-export const statuses = { reserved: 'В резерве', shipped: 'Отгружена', canceled: 'Отменена' };
+export const statuses = { reserved: 'В обработке', assembling: 'В сборке', ready: 'Ожидает отгрузки', shipped: 'Отгружена', canceled: 'Отменена' };
+export const orderSteps = { reserved: 'assembling', assembling: 'ready', ready: 'shipped' };
+export const holdsStock = status => Object.hasOwn(orderSteps, status);
 export const initial = {
   market: 'ozon',
   avatars: {},
@@ -35,7 +37,7 @@ export const initial = {
 export const sum = numbers => numbers.reduce((total, number) => total + number, 0);
 export const date = () => new Date().toLocaleDateString('sv-SE');
 export const reserved = (state, product, size) => sum(state.orders
-  .filter(order => order.product === product && order.status === 'reserved' && (size === undefined || order.size === size))
+  .filter(order => order.product === product && holdsStock(order.status) && (size === undefined || order.size === size))
   .map(order => order.qty));
 export const available = (state, product, size) => product.sizes[size] - reserved(state, product.id, size);
 
@@ -55,11 +57,13 @@ export function reserve(state, { product: id, size, qty, method, cluster, destin
 
 export function changeOrder(state, id, status) {
   const order = state.orders.find(item => item.id === id);
-  if (!order || order.status !== 'reserved' || !['canceled', 'shipped'].includes(status)) {
+  if (!order || !holdsStock(order.status) || (status !== 'canceled' && orderSteps[order.status] !== status)) {
     throw new Error('Заявка уже обработана или недоступна.');
   }
   if (status === 'shipped') {
-    state.products.find(item => item.id === order.product).sizes[order.size] -= order.qty;
+    const product = state.products.find(item => item.id === order.product);
+    if (!product || !(product.sizes[order.size] >= order.qty)) throw new Error('Недостаточно товара для отгрузки.');
+    product.sizes[order.size] -= order.qty;
     order.shipped = date();
   }
   order.status = status;
