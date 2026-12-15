@@ -70,7 +70,7 @@ let channelId = 'ozon';
 let timer;
 const tabs = { home: ['home', 'Главная'], stock: ['boxes', 'Склад'], fbo: ['delivery', 'ФБО'], platforms: ['marketplace', 'OZON | WB'], chats: ['chat', 'Чаты'] };
 const managerTabs = { home: ['home', 'Сводка'], fbo: ['delivery', 'Заявки'], stock: ['boxes', 'Склад'],
-  finance: ['wallet', 'Финансы'], shops: ['marketplace', 'Магазины'] };
+  finance: ['wallet', 'Финансы'], shops: ['marketplace', 'Пользователи'] };
 const current = () => {
   const page = location.hash.slice(1);
   if (page === 'ozon') return 'platforms';
@@ -128,12 +128,6 @@ const cycleStages = {
   packing: ['Упаковка', 'Собираем, упаковываем и маркируем товар по требованиям Ozon или Wildberries.'],
   dispatch: ['Отгрузка', 'Передаём заказы в доставку по FBS или отвозим поставки на склад маркетплейса по FBO.'],
 };
-function welcome(action) {
-  return `<section class="welcome welcome-compact"><div class="welcome-content">
-    <h1>Фулфилмент Урусов</h1>
-    ${action}</div></section>`;
-}
-
 const role = id => state.cabinetRoles?.[id] || accounts[id].role;
 function cabinetList(ids, action) {
   return `<div class="client-list">${ids.map(id => `<button class="client" data-action="${action}:${id}">${avatar(id)}<span><strong>${accounts[id].name}</strong><small>${role(id)}</small></span>${icon('chevron', 17)}</button>`).join('')}</div>`;
@@ -146,7 +140,7 @@ function shops() {
       ${canOpen ? button('Открыть', `view:${id}`, null, 'secondary') :
         profileAudience().includes(id) ? button('Профиль', `account:${id}`, null, 'secondary') : ''}</div>`;
   }).join('');
-  return `<h2 class="section-title">Магазины</h2><div class="client-list">${rows}</div>
+  return `<h2 class="section-title">Пользователи</h2><div class="client-list">${rows}</div>
     ${managesFbo() ? `<div class="actions">${button('Настроить доступ', 'grants', 'users', 'secondary')}${button('Роли команды', 'team-roles', null, 'secondary')}</div>` : ''}`;
 }
 
@@ -172,14 +166,8 @@ function managerHome() {
 
 function home() {
   if (managesFbo()) return managerHome();
-  const reserveAction = editable() ? button('Создать заявку ФБО', 'reserve', 'plus') : '';
-  return `${account === 'lead' ? welcome(reserveAction) : `<section class="welcome"><div class="welcome-content">
-    <p class="welcome-context">${viewOnly ? 'Режим просмотра' : 'Кабинет'}</p><h1>${accounts[account].name}</h1>
-    <p class="welcome-copy">Твои остатки, поставки и заявки в одном месте.</p>${reserveAction}</div></section>`}
-    ${account !== 'lead' ? `<section class="cabinet-section">${sectionTitle('Мой кабинет')}
-    <div class="client-list"><a class="client" href="#stock">${icon('boxes')}<strong>Остатки на складе</strong></a>
-    <a class="client" href="#fbo">${icon('delivery')}<strong>Заявки ФБО</strong></a>
-    ${account === identity ? button('Настройки профиля', 'profile-settings', null, 'secondary full') : ''}</div></section>` : ''}
+  return `<section class="welcome"><div class="welcome-content">
+    <h1>${accounts[account].name}</h1></div></section>
     ${account === identity ? `<section class="cabinet-section">${shops()}</section>` : ''}`;
 
 }
@@ -340,15 +328,17 @@ function render() {
   document.querySelector('.top').hidden = Boolean(identity) && page !== 'home';
   document.querySelector('meta[name="theme-color"]').content = theme === 'brand' ? '#0b241c' : '#f7efe5';
   document.querySelector('#work-flow').innerHTML = !identity || page === 'home' ? `
-    <img class="process-art" src="./assets/process.webp" width="1100" height="367" alt="">
+    <img class="process-art" src="./assets/warehouse-panorama.webp" width="1100" height="367" alt="">
     <ol>${Object.entries(cycleStages).map(([id, [label]]) =>
-      `<li><span class="cycle-label">${label}</span><button type="button" class="cycle-info" data-action="stage:${id}" aria-label="Об этапе «${label}»" aria-haspopup="dialog"><span aria-hidden="true"></span></button></li>`).join('')}</ol>` : '';
+      `<li><button type="button" class="cycle-info" data-action="stage:${id}" aria-label="Об этапе «${label}»" aria-haspopup="dialog"><span class="cycle-dot" aria-hidden="true"></span><strong class="cycle-label">${label}</strong></button></li>`).join('')}</ol>` : '';
   document.querySelector('#showcase').innerHTML = identity && page === 'home' ?
     `<button class="shop" data-action="shop">${icon('basket', 17)}<strong>Витрина</strong><small>Появится позже</small>${icon('chevron', 14)}</button>` : '';
   if (!identity) {
     document.querySelector('#account').innerHTML = '';
     document.querySelector('#navigation').innerHTML = '';
-    main.innerHTML = `<section class="role-picker">${sectionTitle('Выберите кабинет')}
+    main.innerHTML = `<section class="entry-intro"><h1>Фулфилмент Урусов</h1>
+      <p>Забираем товар с фабрики, принимаем на склад, упаковываем и отгружаем в Ozon и Wildberries. Остатки и заявки собраны в одном кабинете, чтобы меньше времени уходило на переписку и таблицы.</p></section>
+      <section class="role-picker">${sectionTitle('Выберите кабинет')}
       ${cabinetList(Object.keys(accounts), 'choose-login')}</section>`;
     return;
   }

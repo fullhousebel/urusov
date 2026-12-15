@@ -1,8 +1,8 @@
 const prefix = `fulltaur-shell:${self.registration.scope}:`;
-const cacheName = `${prefix}v23`;
-const shell = ['./', './index.html', './style.css?v=23', './app.js?v=22', './model.js?v=23', './trade.js?v=23',
-  './manifest.webmanifest?v=19', './assets/icon-192.png?v=14', './assets/icon-512.png?v=14', './assets/icon-maskable-512.png?v=14', './assets/fonts/BebasNeue-Regular.ttf', './assets/fonts/BebasNeue-Bold.ttf', './assets/process.webp', './assets/brand-mark.webp?v=12',
-  './assets/photo-fbo.webp', './assets/photo-home.webp', './assets/photo-icon-chats.webp', './assets/photo-icon-fbo.webp', './assets/photo-icon-home.webp', './assets/photo-icon-platforms.webp', './assets/photo-icon-stock.webp', './assets/photo-stock.webp'];
+const cacheName = `${prefix}v24`;
+const shell = ['./', './index.html', './style.css?v=24', './app.js?v=24', './model.js?v=23', './trade.js?v=23',
+  './manifest.webmanifest?v=19', './assets/icon-192.png?v=14', './assets/icon-512.png?v=14', './assets/icon-maskable-512.png?v=14', './assets/fonts/BebasNeue-Regular.ttf', './assets/fonts/BebasNeue-Bold.ttf', './assets/warehouse-panorama.webp', './assets/brand-mark.webp?v=12',
+  './assets/photo-fbo-v24.webp', './assets/photo-home.webp', './assets/photo-icon-chats.webp', './assets/photo-icon-fbo.webp', './assets/photo-icon-home.webp', './assets/photo-icon-platforms.webp', './assets/photo-icon-stock.webp', './assets/photo-stock.webp'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)).then(() => self.skipWaiting()));

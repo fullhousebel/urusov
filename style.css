@@ -234,7 +234,7 @@ dialog .pickup-check { display:flex; align-items:center; gap:8px; min-height:44p
 /* Photo treatment for the design preview. */
 html[data-page="home"] .welcome { --scene: url("./assets/photo-home.webp"); }
 html[data-page="stock"] .page-head { --scene: url("./assets/photo-stock.webp"); }
-html[data-page="fbo"] .page-head { --scene: url("./assets/photo-fbo.webp"); }
+html[data-page="fbo"] .page-head { --scene: url("./assets/photo-fbo-v24.webp"); }
 html[data-page="home"] .welcome,
 html[data-page="stock"] .page-head,
 html[data-page="fbo"] .page-head {
@@ -353,3 +353,27 @@ html[data-page="home"] .welcome { background-image: linear-gradient(180deg, tran
 .finance-shop { margin-bottom: 8px; padding: 12px 15px; }
 .finance-shop-totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 6px; overflow-wrap: anywhere; }
 .pill.stock-empty { background: #f5dad4; color: #7b2d26; }
+
+:root:is([data-page="home"],[data-page="login"]) body {
+  background: radial-gradient(ellipse at 92% 38%, #e8cba25e, transparent 56%),
+    radial-gradient(ellipse at 0% 64%, #ecd8bcaa, transparent 58%), #f8f0e5;
+}
+.work-flow { position: relative; overflow: hidden; }
+.work-flow::after {
+  position: absolute; inset: auto 0 0; height: 66px;
+  background: linear-gradient(transparent, #172c25dc);
+  pointer-events: none;
+}
+.process-art { width: 100%; height: clamp(155px, 25vw, 255px); object-position: center 54%; }
+.work-flow ol { position: absolute; inset: auto 0 4px; z-index: 1; }
+.work-flow ol::after { content: none; }
+.cycle-info { display: flex; flex-direction: column; justify-content: center; gap: 4px; width: 100%; height: 52px; }
+.cycle-info .cycle-dot { background: #19332beb; }
+.top .account { color: #fff1dc; }
+.entry-intro { padding: clamp(18px, 4vw, 30px); margin-bottom: 12px; border-radius: 22px;
+  background: radial-gradient(ellipse at 100% 0, #f8e6c6, transparent 72%), #fff7eb;
+  border: 1px solid #fff9; box-shadow: 0 10px 24px #6b4d2820; }
+.entry-intro h1 { margin-bottom: 8px; }
+.entry-intro p { max-width: 46ch; color: #604935; font-size: 17px; line-height: 1.4; }
+.role-picker { box-shadow: 0 9px 24px #6b4d2814; }
+html[data-page="fbo"] .page-head { background-position: center, center 57%, center; }
