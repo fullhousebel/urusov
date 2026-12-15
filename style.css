@@ -394,3 +394,22 @@ html[data-page="home"] .seller-welcome {
   background: radial-gradient(ellipse at 92% 10%, #44634d, transparent 70%), linear-gradient(145deg, #19382c, #10251c);
 }
 .cabinet-section > .client + .section-title { margin-top: 17px; }
+
+.cabinet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 120px;
+  padding: clamp(16px, 5vw, 29px);
+  border-radius: 24px;
+  color: #fff3dc;
+  background: radial-gradient(ellipse at 85% 0, #496550, transparent 70%), linear-gradient(140deg, #19382d, #10261f);
+  border: 1px solid #45614e;
+  box-shadow: 0 12px 26px #25403228;
+}
+.cabinet-header p { color: #d7d4b8; font-size: 15px; margin-bottom: 5px; }
+.cabinet-header h1 { font-size: clamp(24px, 6vw, 42px); line-height: 1.05; }
+.cabinet-header > svg { flex: none; color: #e7c89b; }
+.cabinet-header .avatar { width: 49px; height: 49px; }
+.seller-services { margin-top: 20px; }

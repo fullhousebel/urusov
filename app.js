@@ -147,7 +147,7 @@ function managerHome() {
   const count = status => orders().filter(order => order.status === status).length;
   const due = sum(clients.map(id => Math.max(0, serviceAccount(id).debt)));
   const pickupsOpen = (state.pickups || []).filter(item => !item.completed).length;
-  return `<section class="welcome manager-welcome"><div class="welcome-content"><h1>Управление фулфилментом</h1></div></section>
+  return `<section class="cabinet-header"><div><p>Кабинет руководителя</p><h1>Управление фулфилментом</h1></div>${icon('boxes', 36)}</section>
     <section class="manager-section">${sectionTitle('В работе')}
     <div class="manager-grid">
       <a class="card manager-tile" href="#fbo">${icon('delivery', 23)}<strong>Заявки ФБО</strong>
@@ -165,11 +165,17 @@ function managerHome() {
 
 function home() {
   if (managesFbo()) return managerHome();
-  return `<section class="welcome seller-welcome"><div class="welcome-content">
-    <h1>${accounts[account].name}</h1></div></section>
-    ${account === identity ? `<section class="cabinet-section"><button class="client" data-action="finance">${icon('wallet')}
-      <span><strong>Расчёты за услуги склада</strong><small>${accountBalance(serviceAccount(account).debt)}</small></span>${icon('chevron', 16)}</button>
-      ${button('Пользователи', 'user-directory', 'users', 'secondary')}</section>` : ''}`;
+  return `<section class="cabinet-header"><div><p>${viewOnly ? 'Просмотр кабинета' : role(account)}</p>
+    <h1>${accounts[account].name}</h1></div>${avatar(account, 'large')}</section>
+    ${account === identity ? `<section class="cabinet-section seller-services">${sectionTitle('Работа со складом')}
+      <div class="client-list">
+        <button class="client" data-action="finance">${icon('wallet')}
+          <span><strong>Расчёты за услуги склада</strong><small>${accountBalance(serviceAccount(account).debt)}</small></span>${icon('chevron', 16)}</button>
+        <button class="client" data-action="pickup-list">${icon('truck')}
+          <span><strong>Вывоз с фабрики</strong><small>Заявки и история</small></span>${icon('chevron', 16)}</button>
+        <button class="client" data-action="user-directory">${icon('users')}
+          <span><strong>Пользователи</strong></span>${icon('chevron', 16)}</button>
+      </div></section>` : ''}`;
 
 }
 
@@ -329,7 +335,7 @@ function render() {
   document.querySelector('.top').hidden = Boolean(identity) && page !== 'home';
   document.querySelector('meta[name="theme-color"]').content = theme === 'brand' ? '#0b241c' : '#f7efe5';
   document.querySelector('#work-flow').innerHTML = !identity || page === 'home' ? `
-    <img class="process-art" src="./assets/process-v27.webp" width="1100" height="367" alt="">
+    <img class="process-art" src="./assets/process-v28.webp" width="1100" height="367" alt="">
     <ol>${Object.entries(cycleStages).map(([id, [label]]) =>
       `<li><button type="button" class="cycle-info" data-action="stage:${id}" aria-label="Об этапе «${label}»" aria-haspopup="dialog"><span class="cycle-dot" aria-hidden="true"></span><strong class="cycle-label">${label}</strong></button></li>`).join('')}</ol>` : '';
   document.querySelector('#showcase').innerHTML = identity && page === 'home' ?
