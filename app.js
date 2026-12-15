@@ -329,7 +329,7 @@ function render() {
   document.querySelector('.top').hidden = Boolean(identity) && page !== 'home';
   document.querySelector('meta[name="theme-color"]').content = theme === 'brand' ? '#0b241c' : '#f7efe5';
   document.querySelector('#work-flow').innerHTML = !identity || page === 'home' ? `
-    <img class="process-art" src="./assets/process-v26.webp" width="1100" height="367" alt="">
+    <img class="process-art" src="./assets/process-v27.webp" width="1100" height="367" alt="">
     <ol>${Object.entries(cycleStages).map(([id, [label]]) =>
       `<li><button type="button" class="cycle-info" data-action="stage:${id}" aria-label="Об этапе «${label}»" aria-haspopup="dialog"><span class="cycle-dot" aria-hidden="true"></span><strong class="cycle-label">${label}</strong></button></li>`).join('')}</ol>` : '';
   document.querySelector('#showcase').innerHTML = identity && page === 'home' ?
