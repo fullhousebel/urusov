@@ -328,7 +328,7 @@ function render() {
   document.querySelector('.top').hidden = Boolean(identity) && page !== 'home';
   document.querySelector('meta[name="theme-color"]').content = theme === 'brand' ? '#0b241c' : '#f7efe5';
   document.querySelector('#work-flow').innerHTML = !identity || page === 'home' ? `
-    <img class="process-art" src="./assets/warehouse-panorama.webp" width="1100" height="367" alt="">
+    <img class="process-art" src="./assets/process.webp" width="1100" height="367" alt="">
     <ol>${Object.entries(cycleStages).map(([id, [label]]) =>
       `<li><button type="button" class="cycle-info" data-action="stage:${id}" aria-label="Об этапе «${label}»" aria-haspopup="dialog"><span class="cycle-dot" aria-hidden="true"></span><strong class="cycle-label">${label}</strong></button></li>`).join('')}</ol>` : '';
   document.querySelector('#showcase').innerHTML = identity && page === 'home' ?
@@ -336,10 +336,13 @@ function render() {
   if (!identity) {
     document.querySelector('#account').innerHTML = '';
     document.querySelector('#navigation').innerHTML = '';
-    main.innerHTML = `<section class="entry-intro"><h1>Фулфилмент Урусов</h1>
-      <p>Забираем товар с фабрики, принимаем на склад, упаковываем и отгружаем в Ozon и Wildberries. Остатки и заявки собраны в одном кабинете, чтобы меньше времени уходило на переписку и таблицы.</p></section>
+    main.innerHTML = `<div class="entry-panel">
+      <section class="entry-intro"><h1>Фулфилмент Урусов</h1>
+        <p>От фабрики до Ozon и Wildberries. Забираем, храним, упаковываем и отгружаем товар.</p>
+        <p>В личном кабинете можно подать заявку на поставку и следить за остатками и отгрузками.</p>
+      </section>
       <section class="role-picker">${sectionTitle('Выберите кабинет')}
-      ${cabinetList(Object.keys(accounts), 'choose-login')}</section>`;
+        ${cabinetList(Object.keys(accounts), 'choose-login')}</section></div>`;
     return;
   }
   document.querySelector('#account').innerHTML = `<button class="account" data-action="account:${account}">${avatar(account)}<span><strong>${accounts[account].name}</strong><small>${viewOnly ? 'Просмотр' : role(account)}</small></span>${icon('down', 15)}</button>`;

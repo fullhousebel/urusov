@@ -359,21 +359,27 @@ html[data-page="home"] .welcome { background-image: linear-gradient(180deg, tran
     radial-gradient(ellipse at 0% 64%, #ecd8bcaa, transparent 58%), #f8f0e5;
 }
 .work-flow { position: relative; overflow: hidden; }
-.work-flow::after {
-  position: absolute; inset: auto 0 0; height: 66px;
-  background: linear-gradient(transparent, #172c25dc);
-  pointer-events: none;
-}
-.process-art { width: 100%; height: clamp(155px, 25vw, 255px); object-position: center 54%; }
-.work-flow ol { position: absolute; inset: auto 0 4px; z-index: 1; }
+.work-flow::after { display: none; }
+.process-art { width: min(100%, 1100px); height: auto; filter: contrast(1.04) saturate(.94); }
+.work-flow ol { position: absolute; inset: auto 0 2px; z-index: 1; }
 .work-flow ol::after { content: none; }
-.cycle-info { display: flex; flex-direction: column; justify-content: center; gap: 4px; width: 100%; height: 52px; }
+.cycle-info { display: flex; flex-direction: column; justify-content: center; gap: 3px; width: 100%; height: 48px; }
 .cycle-info .cycle-dot { background: #19332beb; }
+.cycle-label { padding: 1px 5px; background: #0b241ce8; border-radius: 5px; }
 .top .account { color: #fff1dc; }
-.entry-intro { padding: clamp(18px, 4vw, 30px); margin-bottom: 12px; border-radius: 22px;
-  background: radial-gradient(ellipse at 100% 0, #f8e6c6, transparent 72%), #fff7eb;
-  border: 1px solid #fff9; box-shadow: 0 10px 24px #6b4d2820; }
-.entry-intro h1 { margin-bottom: 8px; }
-.entry-intro p { max-width: 46ch; color: #604935; font-size: 17px; line-height: 1.4; }
-.role-picker { box-shadow: 0 9px 24px #6b4d2814; }
+.entry-panel {
+  overflow: hidden;
+  border: 1px solid #fff9;
+  border-radius: 24px;
+  box-shadow: 0 16px 38px #513c2835;
+}
+.entry-intro {
+  padding: clamp(20px, 5vw, 36px);
+  color: #fff2dd;
+  background: radial-gradient(ellipse at 92% 10%, #405e48, transparent 62%), linear-gradient(140deg, #163129, #091f19);
+}
+.entry-intro h1 { margin-bottom: 10px; font-size: clamp(30px, 7vw, 44px); line-height: 1.03; }
+.entry-intro p { max-width: 46ch; color: #f0dfc7; font-size: 16px; line-height: 1.4; }
+.entry-intro p + p { margin-top: 8px; }
+.entry-panel .role-picker { border-radius: 0; background: linear-gradient(145deg, #fffbf3, #f3e5cf); }
 html[data-page="fbo"] .page-head { background-position: center, center 57%, center; }
