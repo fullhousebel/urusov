@@ -147,10 +147,7 @@ function managerHome() {
   const count = status => orders().filter(order => order.status === status).length;
   const due = sum(clients.map(id => Math.max(0, serviceAccount(id).debt)));
   const pickupsOpen = (state.pickups || []).filter(item => !item.completed).length;
-  return `<section class="manager-cover">
-      <img src="./assets/urusov-warehouse.webp" width="1280" height="720" alt="Здание склада фулфилмента Урусов">
-      <div class="cabinet-header"><div><p>Кабинет руководителя</p><h1>Управление фулфилментом</h1></div>${icon('boxes', 36)}</div>
-    </section>
+  return `<section class="cabinet-header"><div><p>Кабинет руководителя</p><h1>Управление фулфилментом</h1></div>${icon('boxes', 36)}</section>
     <section class="manager-section">${sectionTitle('В работе')}
     <div class="manager-grid">
       <a class="card manager-tile" href="#fbo">${icon('delivery', 23)}<strong>Заявки ФБО</strong>

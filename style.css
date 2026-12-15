@@ -413,21 +413,3 @@ html[data-page="home"] .seller-welcome {
 .cabinet-header > svg { flex: none; color: #e7c89b; }
 .cabinet-header .avatar { width: 49px; height: 49px; }
 .seller-services { margin-top: 20px; }
-
-.manager-cover {
-  overflow: hidden;
-  border-radius: 24px;
-  box-shadow: 0 12px 26px #25403228;
-}
-.manager-cover > img {
-  display: block;
-  width: 100%;
-  height: clamp(145px, 42vw, 260px);
-  object-fit: cover;
-  object-position: center 49%;
-}
-.manager-cover .cabinet-header {
-  min-height: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
