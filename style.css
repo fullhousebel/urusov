@@ -383,3 +383,14 @@ html[data-page="home"] .welcome { background-image: linear-gradient(180deg, tran
 .entry-intro p + p { margin-top: 8px; }
 .entry-panel .role-picker { border-radius: 0; background: linear-gradient(145deg, #fffbf3, #f3e5cf); }
 html[data-page="fbo"] .page-head { background-position: center, center 57%, center; }
+
+.team-actions { margin-top: 16px; }
+.finance-link { width: 100%; text-align: left; }
+.finance-link > strong { display: block; }
+.finance-link .debt { color: #842e20; }
+.finance-link .credit { color: #2a603e; }
+html[data-page="home"] .seller-welcome {
+  min-height: 124px;
+  background: radial-gradient(ellipse at 92% 10%, #44634d, transparent 70%), linear-gradient(145deg, #19382c, #10251c);
+}
+.cabinet-section > .client + .section-title { margin-top: 17px; }

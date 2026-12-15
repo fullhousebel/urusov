@@ -85,7 +85,6 @@ const orders = () => {
   return state.orders.filter(order => relevant.has(order.product));
 };
 const pendingFbo = () => managesFbo() ? orders().filter(order => order.status === 'reserved').length : 0;
-const payments = () => state.payments.filter(payment => owns(payment.owner));
 
 function notify(message) {
   toast.textContent = message;
@@ -124,7 +123,7 @@ const sectionTitle = title => `<h2 class="section-title">${title}</h2>`;
 
 const cycleStages = {
   pickup: ['Фабрика', 'Забираем груз с фабрики, со склада или из другой точки по указанному адресу. Привозим его на склад «УРУСОВ».'],
-  intake: ['Приёмка', 'На складе пересчитываем товар и размещаем его на хранение. Свободный остаток виден в разделе «Склад».'],
+  intake: ['Склад', 'На складе пересчитываем товар и размещаем его на хранение. Свободный остаток виден в разделе «Склад».'],
   packing: ['Упаковка', 'Собираем, упаковываем и маркируем товар по требованиям Ozon или Wildberries.'],
   dispatch: ['Отгрузка', 'Передаём заказы в доставку по FBS или отвозим поставки на склад маркетплейса по FBO.'],
 };
@@ -133,20 +132,20 @@ function cabinetList(ids, action) {
   return `<div class="client-list">${ids.map(id => `<button class="client" data-action="${action}:${id}">${avatar(id)}<span><strong>${accounts[id].name}</strong><small>${role(id)}</small></span>${icon('chevron', 17)}</button>`).join('')}</div>`;
 }
 
-function shops() {
+function shops(showTitle = true) {
   const rows = clients.filter(id => id !== identity).map(id => {
     const canOpen = visibleClients().includes(id);
     return `<div class="client shop-directory-row">${avatar(id)}<span><strong>${accounts[id].name}</strong><small>${role(id)}</small></span>
       ${canOpen ? button('Открыть', `view:${id}`, null, 'secondary') :
         profileAudience().includes(id) ? button('Профиль', `account:${id}`, null, 'secondary') : ''}</div>`;
   }).join('');
-  return `<h2 class="section-title">Пользователи</h2><div class="client-list">${rows}</div>
-    ${managesFbo() ? `<div class="actions">${button('Настроить доступ', 'grants', 'users', 'secondary')}${button('Роли команды', 'team-roles', null, 'secondary')}</div>` : ''}`;
+  return `${showTitle ? sectionTitle('Пользователи') : ''}<div class="client-list">${rows}</div>
+    ${managesFbo() ? `<div class="actions team-actions">${button('Настроить доступ', 'grants', 'users', 'secondary')}${button('Роли команды', 'team-roles', null, 'secondary')}</div>` : ''}`;
 }
 
 function managerHome() {
   const count = status => orders().filter(order => order.status === status).length;
-  const unpaid = payments().filter(item => !item.paid);
+  const due = sum(clients.map(id => Math.max(0, serviceAccount(id).debt)));
   const pickupsOpen = (state.pickups || []).filter(item => !item.completed).length;
   return `<section class="welcome manager-welcome"><div class="welcome-content"><h1>Управление фулфилментом</h1></div></section>
     <section class="manager-section">${sectionTitle('В работе')}
@@ -156,7 +155,7 @@ function managerHome() {
       <button class="card manager-tile" data-action="pickup-list">${icon('truck', 23)}<strong>Заявки на вывоз</strong>
         <span>Открыто · ${pickupsOpen}</span></button>
       <a class="card manager-tile manager-payments" href="#finance">${icon('wallet', 23)}<strong>Оплаты за фулфилмент</strong>
-        <span>К получению · ${money(sum(unpaid.map(item => item.amount)))}</span></a>
+        <span>К получению · ${money(due / 100)}</span></a>
       <a class="card manager-tile" href="#stock">${icon('boxes', 23)}<strong>Общий склад</strong>
         <span>Остатки по магазинам</span></a>
     </div></section>
@@ -166,9 +165,11 @@ function managerHome() {
 
 function home() {
   if (managesFbo()) return managerHome();
-  return `<section class="welcome"><div class="welcome-content">
+  return `<section class="welcome seller-welcome"><div class="welcome-content">
     <h1>${accounts[account].name}</h1></div></section>
-    ${account === identity ? `<section class="cabinet-section">${shops()}</section>` : ''}`;
+    ${account === identity ? `<section class="cabinet-section"><button class="client" data-action="finance">${icon('wallet')}
+      <span><strong>Расчёты за услуги склада</strong><small>${accountBalance(serviceAccount(account).debt)}</small></span>${icon('chevron', 16)}</button>
+      ${button('Пользователи', 'user-directory', 'users', 'secondary')}</section>` : ''}`;
 
 }
 
@@ -181,17 +182,17 @@ function stock() {
   const total = sum(items.map(item => sum(Object.values(item.sizes))));
   const held = sum(items.map(item => reserved(state, item.id)));
   const dispatched = sum((state.fbs || []).filter(entry => items.some(item => item.id === entry.product)).map(entry => entry.qty));
-  const balance = sum(payments().filter(item => !item.paid).map(item => item.amount));
+  const balance = managesFbo() ? 0 : serviceAccount(account).debt;
   return `${pageHead('Склад КЧР', editable() ? button('Принять на склад', 'movement:receipt', 'box') : '')}
     <div class="stock-stats">
       <button class="card metric" data-action="free-stock"><span>Свободно на складе ${icon('chevron', 15)}</span><strong>${fmt.format(total - held)} шт.</strong></button>
-      <button data-action="fbo-held" class="card metric"><span>Отложено под ФБО ${icon('chevron', 15)}</span><strong>${fmt.format(held)} шт.</strong><small>По магазинам и заявкам</small></button>
+      <button data-action="fbo-held" class="card metric"><span>Товары в заявках ФБО ${icon('chevron', 15)}</span><strong>${fmt.format(held)} шт.</strong><small>По магазинам и заявкам</small></button>
       <button class="card metric" data-action="fbs-history"><span>Отгружено по FBS ${icon('chevron', 15)}</span><strong>${fmt.format(dispatched)} шт.</strong></button>
-      ${managesFbo() ? `<div class="card metric"><span>Всего на складе</span><strong>${fmt.format(total)} шт.</strong></div>` :
-      `<button data-action="finance" class="card metric"><span>Финансы и оплата ${icon('chevron', 15)}</span><strong class="balance">${money(balance)}</strong></button>`}
+      ${managesFbo() ? `<button class="card metric" data-action="stock-total"><span>Всего единиц товара</span><strong>${fmt.format(total)} шт.</strong></button>` :
+      `<button data-action="finance" class="card metric"><span>Расчёты за услуги ${icon('chevron', 15)}</span><strong class="balance">${accountBalance(balance)}</strong></button>`}
     </div>
     <div class="actions stock-actions">${editable()
-      ? button('Забрать с фабрики', 'pickup', 'truck', 'secondary') + button('Передать товар', 'trade-give', 'arrow', 'secondary')
+      ? button('Забрать с фабрики', 'pickup', 'truck', 'secondary') + button(managesFbo() ? 'Распределить по магазинам' : 'Передать другому магазину', 'trade-give', 'arrow', 'secondary')
       : button('Заявки на вывоз', 'pickup-list', 'truck', 'secondary')}
       ${button('История передач', 'trade-list', 'clipboard', 'secondary')}</div>
     <div class="list-head">${sectionTitle(managesFbo() ? 'Остатки по магазинам' : 'Остатки по моделям')}</div>
@@ -211,23 +212,23 @@ function fbsHistory() {
 
 function heldOrders() {
   const active = orders().filter(order => Object.hasOwn(orderSteps, order.status));
-  modal('Отложено под ФБО', active.map(order => {
+  modal('Товары в заявках ФБО', active.map(order => {
     const item = state.products.find(product => product.id === order.product);
     return `<button class="card stock-row" data-action="order:${order.id}"><span class="product">
       <strong>${orderSender(item.owner)}</strong><small>№${order.id} · ${escape(item.name)} · ${escape(order.size)}</small></span>
-      <strong>${fmt.format(order.qty)} шт.</strong>${icon('chevron', 16)}</button>`;
+      <span class="stock-count"><strong>${fmt.format(order.qty)} шт.</strong>${statePill(order.status)}</span>${icon('chevron', 16)}</button>`;
   }).join('') || empty('Товаров под ФБО пока нет.'), 'sheet');
 }
 
-function stockList(freeOnly = false) {
+function stockList(freeOnly = false, showAll = false) {
   const items = warehouseItems().filter(item => freeOnly
     ? Object.keys(item.sizes).some(size => available(state, item, size) > 0)
-    : [item.name, item.sku, accounts[item.owner].name].some(value =>
+    : showAll || [item.name, item.sku, accounts[item.owner].name].some(value =>
     value.toLowerCase().includes(search.trim().toLowerCase())));
   if (managesFbo()) {
     return clients.map(owner => {
       const owned = items.filter(item => item.owner === owner);
-      if (!owned.length && (freeOnly || search.trim())) return '';
+      if (!owned.length && (freeOnly || (!showAll && search.trim()))) return '';
       const grouped = new Map();
       for (const item of owned) {
         const key = JSON.stringify([item.name, item.sku, item.market]);
@@ -242,7 +243,7 @@ function stockList(freeOnly = false) {
       }
       const free = sum(owned.map(item => sum(Object.keys(item.sizes).map(size => available(state, item, size)))));
       const held = sum(owned.map(item => reserved(state, item.id)));
-      return `<details class="card warehouse-shop" ${search.trim() || freeOnly ? 'open' : ''}><summary>
+      return `<details class="card warehouse-shop" ${search.trim() || freeOnly || showAll ? 'open' : ''}><summary>
         <span><strong>${orderSender(owner)}</strong><small>${fmt.format(free)} свободно · ${fmt.format(held)} под ФБО</small></span>${icon('chevron', 16)}</summary>
         ${[...grouped.values()].map(({ item, sizes }) => `<div class="warehouse-model">
           <strong>${escape(item.name)}</strong><small>${escape(item.sku)} · ${markets[item.market]}</small>
@@ -328,7 +329,7 @@ function render() {
   document.querySelector('.top').hidden = Boolean(identity) && page !== 'home';
   document.querySelector('meta[name="theme-color"]').content = theme === 'brand' ? '#0b241c' : '#f7efe5';
   document.querySelector('#work-flow').innerHTML = !identity || page === 'home' ? `
-    <img class="process-art" src="./assets/process.webp" width="1100" height="367" alt="">
+    <img class="process-art" src="./assets/process-v26.webp" width="1100" height="367" alt="">
     <ol>${Object.entries(cycleStages).map(([id, [label]]) =>
       `<li><button type="button" class="cycle-info" data-action="stage:${id}" aria-label="Об этапе «${label}»" aria-haspopup="dialog"><span class="cycle-dot" aria-hidden="true"></span><strong class="cycle-label">${label}</strong></button></li>`).join('')}</ol>` : '';
   document.querySelector('#showcase').innerHTML = identity && page === 'home' ?
@@ -536,34 +537,55 @@ function orderDetails(id) {
       ${button('Отменить заявку', `fbo-cancel:${id}`, null, 'secondary')}</div>` : ''}`);
 }
 
-function financePage() {
-  const total = paid => sum(payments().filter(item => item.paid === paid).map(item => item.amount));
-  return `<h1>Финансы склада</h1><div class="manager-grid">
-    <button class="card manager-tile manager-payments" data-action="finance"><strong>Получено за услуги</strong><span>${money(total(true))}</span></button>
-    <button class="card manager-tile" data-action="finance"><strong>К получению</strong><span>${money(total(false))}</span></button>
-    </div><section class="manager-section">${sectionTitle('По магазинам')}
-    ${clients.map(id => {
-      const entries = payments().filter(item => item.owner === id);
-      return `<div class="card finance-shop"><strong>${orderSender(id)}</strong><div class="finance-shop-totals">
-        <div><small>Получено</small><strong>${money(sum(entries.filter(item => item.paid).map(item => item.amount)))}</strong></div>
-        <div><small>К получению</small><strong>${money(sum(entries.filter(item => !item.paid).map(item => item.amount)))}</strong></div>
-        </div></div>`;
-    }).join('')}</section><div class="actions">${button('Начисления и оплаты', 'finance', 'wallet')}${button('Расчёты за товар', 'trade-month', 'clipboard', 'secondary')}</div>`;
+function serviceAccount(owner) {
+  const legacy = state.payments.filter(item => item.owner === owner).flatMap(item => {
+    const charge = { kind: 'charge', amount: Math.round(item.amount * 100), note: item.name };
+    return item.paid ? [charge, { ...charge, kind: 'receipt' }] : [charge];
+  });
+  const entries = [...(state.serviceLedger || []).filter(item => item.owner === owner).reverse(), ...legacy];
+  const received = sum(entries.filter(item => item.kind === 'receipt').map(item => item.amount));
+  const charged = sum(entries.filter(item => item.kind === 'charge').map(item => item.amount));
+  return { entries, received, debt: charged - received };
 }
 
-function finance() {
-  const entries = payments();
-  const unpaid = entries.filter(item => !item.paid);
-  const paid = entries.filter(item => item.paid);
-  const rows = items => items.map(item => `<div class="finance-row">
-    <div><strong>${accounts[item.owner].name}</strong><small>${escape(item.name)} · ${money(item.amount)}</small></div>
-    ${item.paid ? '<span class="pill shipped">Оплачено</span>' : managesFbo()
-      ? button('Отметить оплату', `pay:${state.payments.indexOf(item)}`, null, 'secondary')
-      : '<span class="pill reserved">К оплате</span>'}</div>`).join('');
-  modal('Оплаты за фулфилмент', `<div class="actions">${button('Расчёты за товар', 'trade-month', 'clipboard', 'secondary')}</div>
-    <div class="finance-total"><span>${managesFbo() ? 'К получению' : 'К оплате'}</span><strong>${money(sum(unpaid.map(item => item.amount)))}</strong></div>
-    <h3>Ожидают оплаты</h3>${rows(unpaid) || empty('Ожидающих оплат нет.')}
-    <h3>Оплачено · ${money(sum(paid.map(item => item.amount)))}</h3>${rows(paid) || empty('Оплаченных начислений пока нет.')}`);
+function accountBalance(debt) {
+  if (!debt) return 'Расчёт закрыт';
+  return debt > 0 ? `Долг · ${money(debt / 100)}` : `Аванс · ${money(-debt / 100)}`;
+}
+
+function financePage() {
+  const summaries = clients.map(id => ({ id, ...serviceAccount(id) }));
+  return `<h1>Финансы склада</h1><div class="manager-grid">
+    <div class="card manager-tile manager-payments"><strong>Получено за услуги</strong><span>${money(sum(summaries.map(item => item.received)) / 100)}</span></div>
+    <div class="card manager-tile"><strong>К получению</strong><span>${money(sum(summaries.map(item => Math.max(0, item.debt))) / 100)}</span></div>
+    </div><section class="manager-section">${sectionTitle('По магазинам')}
+    ${summaries.map(({ id, received, debt }) => `<button class="card finance-shop finance-link" data-action="finance:${id}">
+      <strong>${orderSender(id)}</strong><div class="finance-shop-totals">
+      <div><small>Получено</small><strong>${money(received / 100)}</strong></div>
+      <div class="${debt > 0 ? 'debt' : debt < 0 ? 'credit' : ''}"><small>Баланс</small><strong>${accountBalance(debt)}</strong></div>
+      </div></button>`).join('')}</section><div class="actions">${button('Расчёты за товар', 'trade-month', 'clipboard', 'secondary')}</div>`;
+}
+
+function finance(owner = account) {
+  if (!clients.includes(owner) || (!managesFbo() && owner !== account)) return;
+  const { entries, debt } = serviceAccount(owner);
+  modal(`Расчёты · ${accounts[owner].name}`, `<div class="finance-total"><span>Баланс за услуги склада</span><strong>${accountBalance(debt)}</strong></div>
+    ${managesFbo() ? `<div class="actions">${button('Начислить за услуги', `service-charge:${owner}`, 'plus')}
+    ${button('Записать полученную сумму', `service-receipt:${owner}`, 'wallet', 'secondary')}</div>` : ''}
+    <h3>История расчётов</h3>${entries.map(item => `<div class="finance-row"><div>
+      <strong>${item.kind === 'receipt' ? 'Получено' : 'Начислено'}</strong>
+      <small>${[item.day ? pickupDate(item.day) : '', item.note].filter(Boolean).map(escape).join(' · ')}</small>
+      </div><strong>${money(item.amount / 100)}</strong></div>`).join('') || empty('Операций пока нет.')}`);
+}
+
+function serviceForm(owner, kind) {
+  if (!managesFbo() || !clients.includes(owner)) return;
+  const receipt = kind === 'receipt';
+  modal(receipt ? 'Записать полученную сумму' : 'Начислить за услуги', `<form id="service-entry" data-owner="${owner}" data-kind="${kind}">
+    <p class="hint">${orderSender(owner)} · ${accountBalance(serviceAccount(owner).debt)}</p>
+    <label>${receipt ? 'Фактически получено, руб.' : 'Сумма за услуги, руб.'}<input name="amount" inputmode="decimal" required></label>
+    <label>${receipt ? 'Комментарий' : 'За что начисление'}<textarea name="note" maxlength="240" ${receipt ? '' : 'required'}></textarea></label>
+    <button class="primary full">Сохранить</button></form>`);
 }
 
 const tradeNames = { consignment: 'На реализацию', purchase: 'Продажа магазину' };
@@ -887,7 +909,14 @@ document.addEventListener('click', async event => {
       case 'movement': if (editable()) movement(id, productId); break;
       case 'order': orderDetails(id); break;
       case 'report': report(); break;
-      case 'finance': finance(); break;
+      case 'user-directory': if (identity && account === identity) modal('Пользователи', shops(false)); break;
+      case 'finance':
+        if (managesFbo() && !id) location.hash = 'finance';
+        else finance(id || account);
+        break;
+      case 'service-charge': serviceForm(id, 'charge'); break;
+      case 'service-receipt': serviceForm(id, 'receipt'); break;
+      case 'stock-total': modal('Состав остатков на складе', stockList(false, true), 'sheet'); break;
       case 'channel':
         if (current() === 'chats' && Object.hasOwn(markets, id)) {
           channelId = id;
@@ -935,14 +964,7 @@ document.addEventListener('click', async event => {
         notify(statuses[status]);
         break;
       }
-      case 'pay':
-        if (account !== 'lead' || !editable()) return;
-        target.disabled = true;
-        await commit(next => { next.payments[Number(id)].paid = true; });
-        render();
-        finance();
-        notify('Оплата отмечена');
-        break;
+
     }
   } catch (error) {
     target.disabled = false;
@@ -952,13 +974,27 @@ document.addEventListener('click', async event => {
 
 document.addEventListener('submit', async event => {
   const form = event.target;
-  if (!['login', 'team-roles', 'profile-settings', 'grant', 'reserve', 'movement', 'pickup', 'pickup-complete', 'trade-give', 'trade-entry', 'message'].includes(form.id)) return;
+  if (!['login', 'service-entry', 'team-roles', 'profile-settings', 'grant', 'reserve', 'movement', 'pickup', 'pickup-complete', 'trade-give', 'trade-entry', 'message'].includes(form.id)) return;
   event.preventDefault();
   const inputs = Object.fromEntries(new FormData(form));
   const submit = event.submitter || form.querySelector('button');
   submit.disabled = true;
   try {
     switch (form.id) {
+      case 'service-entry': {
+        const { owner, kind } = form.dataset;
+        if (!managesFbo() || !clients.includes(owner) || !['charge', 'receipt'].includes(kind)) return;
+        const amount = kopecks(inputs.amount.trim().replace(',', '.'));
+        const note = inputs.note.trim();
+        if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 1000000000 || (kind === 'charge' && !note)) {
+          throw new Error('Проверьте сумму и описание начисления.');
+        }
+        await commit(next => { (next.serviceLedger ||= []).push({ owner, kind, amount, note, day: date() }); });
+        render();
+        finance(owner);
+        notify('Запись сохранена');
+        break;
+      }
       case 'profile-settings': {
         if (!editable() || identity !== account) return;
         const id = account;
