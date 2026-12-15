@@ -4,8 +4,8 @@ import { trades, tradeEvents, ownGoods, giveGoods, involved, returnGoods, record
 
 const icons = {
   home: '<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/>',
-  warehouse: '<path d="M2.5 21V9L12 3l9.5 6v12z"/><path d="M7 21V10h10v11M7 14h10m-10 4h10"/>',
-  display: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M6 3.5h12M6.5 15.5l4-4 3 3 2-2 2 2"/><circle cx="15.5" cy="10" r=".6"/>',
+  boxes: '<rect x="7.5" y="3" width="9" height="8" rx="1"/><rect x="2" y="12.5" width="9" height="8" rx="1"/><rect x="13" y="12.5" width="9" height="8" rx="1"/><path d="M12 3v2.5m-5.5 7V15m11-2.5V15"/>',
+  marketplace: '<path d="M3 9l2-5h14l2 5v2a2.25 2.25 0 0 1-4.5 0 2.25 2.25 0 0 1-4.5 0 2.25 2.25 0 0 1-4.5 0A2.25 2.25 0 0 1 3 11zM8.5 4l-1 5m8-5 1 5M3 9h18M5 13.5V21h14v-7.5M9 21v-5h5v5"/>',
   box: '<path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5m-9 5v8M7.5 5.5l9 5"/>',
   clipboard: '<rect x="5" y="5" width="14" height="16" rx="2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6m-6 4h6"/>',
   chat: '<path d="M20 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.5-3.5a8.5 8.5 0 1 1 14.5-5z"/><path d="M8 11h7m-7 4h4"/>',
@@ -14,10 +14,10 @@ const icons = {
   down: '<path d="m6 9 6 6 6-6"/>',
   arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
   route: '<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h8a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h8"/>',
-  truck: '<path d="M2 5h13v13H2zm13 4h4l3 4v5h-7"/><circle cx="6" cy="18" r="2" fill="white"/><circle cx="18" cy="18" r="2" fill="white"/>',
+  truck: '<path d="M4 17H2.5V5.5h12v5H18l3.5 4V17H20m-5.5-6.5V17H9m5.5 0h1"/><circle cx="6.5" cy="17.5" r="2.4"/><circle cx="17.7" cy="17.5" r="2.4"/>',
   scan: '<path d="M3 8V4h4m10 0h4v4m0 8v4h-4m-10 0H3v-4M7 8v8m3-8v8m4-8v8m3-8v8"/>',
   wallet: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M21 10h-6a2 2 0 0 0 0 4h6m-6-2h1"/>',
-  shop: '<path d="M4 10v10h16V10M3 10l2-6h14l2 6zM9 20v-6h6v6"/>',
+  basket: '<path d="M2.5 10h19M4 10l2 10h12l2-10M7 10l3-6m7 6-3-6m-4.5 9 .5 4m4.5-4-.5 4"/>',
   users: '<circle cx="10" cy="8" r="3"/><path d="M4 20v-2a6 6 0 0 1 12 0v2m1-15a3 3 0 0 1 0 6m4 9v-2a6 6 0 0 0-3-5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   x: '<path d="m6 6 12 12M18 6 6 18"/>',
@@ -56,7 +56,7 @@ let catalogQuery = '';
 let catalogStatus = '';
 let channelId = 'ozon';
 let timer;
-const tabs = { home: ['home', 'Главная'], stock: ['warehouse', 'Склад'], fbo: ['truck', 'ФБО'], platforms: ['display', 'OZON | WB'], chats: ['chat', 'Чаты'] };
+const tabs = { home: ['home', 'Главная'], stock: ['boxes', 'Склад'], fbo: ['truck', 'ФБО'], platforms: ['marketplace', 'OZON | WB'], chats: ['chat', 'Чаты'] };
 const current = () => {
   const page = location.hash.slice(1);
   if (page === 'ozon') return 'platforms';
@@ -227,7 +227,7 @@ function render() {
     <ol>${Object.entries(cycleStages).map(([id, [label]]) =>
       `<li><span class="cycle-label">${label}</span><button type="button" class="cycle-info" data-action="stage:${id}" aria-label="Об этапе «${label}»" aria-haspopup="dialog"><span aria-hidden="true"></span></button></li>`).join('')}</ol>` : '';
   document.querySelector('#showcase').innerHTML = identity && page === 'home' ?
-    `<button class="shop" data-action="shop">${icon('shop', 17)}<strong>Витрина</strong><small>Появится позже</small>${icon('chevron', 14)}</button>` : '';
+    `<button class="shop" data-action="shop">${icon('basket', 17)}<strong>Витрина</strong><small>Появится позже</small>${icon('chevron', 14)}</button>` : '';
   if (!identity) {
     document.querySelector('#account').innerHTML = '';
     document.querySelector('#navigation').innerHTML = '';
