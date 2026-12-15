@@ -108,7 +108,6 @@ h1 { font-size:clamp(23px,5vw,34px); letter-spacing:-.03em; }
 .bottom:has(#navigation:empty) { display:none; }
 #navigation { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:2px; }
 #navigation a { display:grid; place-content:center; justify-items:center; min-height:49px; gap:3px; white-space:nowrap; border-radius:16px; color:var(--muted); font-size:clamp(12px,3vw,14px); font-weight:700; }
-.nav-fbo { width:27px; height:23px; display:grid; place-items:center; border:1px solid currentColor; border-radius:5px; font-size:9px; letter-spacing:.01em; }
 #navigation a[aria-current] { background:var(--wash); color:var(--accent); }
 .page-head { display:grid; gap:11px; margin-bottom:13px; }
 .market-switch { display:grid; grid-template-columns:1fr 1fr; gap:4px; background:#fffaf3; padding:4px; border:1px solid var(--line); border-radius:15px; }

@@ -4,6 +4,8 @@ import { trades, tradeEvents, ownGoods, giveGoods, involved, returnGoods, record
 
 const icons = {
   home: '<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/>',
+  warehouse: '<path d="M2.5 21V9L12 3l9.5 6v12z"/><path d="M7 21V10h10v11M7 14h10m-10 4h10"/>',
+  display: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M6 3.5h12M6.5 15.5l4-4 3 3 2-2 2 2"/><circle cx="15.5" cy="10" r=".6"/>',
   box: '<path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5m-9 5v8M7.5 5.5l9 5"/>',
   clipboard: '<rect x="5" y="5" width="14" height="16" rx="2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6m-6 4h6"/>',
   chat: '<path d="M20 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.5-3.5a8.5 8.5 0 1 1 14.5-5z"/><path d="M8 11h7m-7 4h4"/>',
@@ -54,7 +56,7 @@ let catalogQuery = '';
 let catalogStatus = '';
 let channelId = 'ozon';
 let timer;
-const tabs = { home: ['home', 'Главная'], stock: ['box', 'Склад'], fbo: [null, 'Заявки'], platforms: ['shop', 'Площадки'], chats: ['chat', 'Чаты'] };
+const tabs = { home: ['home', 'Главная'], stock: ['warehouse', 'Склад'], fbo: ['truck', 'ФБО'], platforms: ['display', 'OZON | WB'], chats: ['chat', 'Чаты'] };
 const current = () => {
   const page = location.hash.slice(1);
   if (page === 'ozon') return 'platforms';
@@ -234,7 +236,7 @@ function render() {
   }
   document.querySelector('#account').innerHTML = `<button class="account" data-action="account:${account}">${avatar(account)}<span><strong>${accounts[account].name}</strong><small>${viewOnly ? 'Просмотр' : accounts[account].role}</small></span>${icon('down', 15)}</button>`;
   document.querySelector('#navigation').innerHTML = Object.entries(tabs).map(([id, [symbol, title]]) =>
-    `<a href="#${id}" ${id === page ? 'aria-current="page"' : ''} ${id === 'fbo' ? 'aria-label="Заявки ФБО"' : ''}>${symbol ? icon(symbol, 21) : '<strong class="nav-fbo" aria-hidden="true">ФБО</strong>'}<span>${title}</span></a>`).join('');
+    `<a href="#${id}" ${id === page ? 'aria-current="page"' : ''} ${id === 'fbo' ? 'aria-label="Заявки ФБО"' : ''}>${icon(symbol, 21)}<span>${title}</span></a>`).join('');
   main.innerHTML = { home, stock, fbo, platforms: catalog, chats }[page]();
   const messages = main.querySelector('.messages');
   if (messages) messages.scrollTop = messages.scrollHeight;
@@ -251,11 +253,28 @@ function profile(id) {
   const person = accounts[id];
   const ownProfile = id === identity;
   modal(`${person.name} · ${person.role}`, `<div class="profile">${avatar(id, 'large')}</div>
-    ${ownProfile ? `<label class="file-label">Загрузить аватар<input type="file" id="avatar-input" accept="image/png,image/jpeg,image/webp"></label>
+    ${ownProfile ? `${button('Настроить профиль', 'profile-settings', null, 'secondary full')}<label class="file-label">Загрузить аватар<input type="file" id="avatar-input" accept="image/png,image/jpeg,image/webp"></label>
       ${identity === 'lead' ? button('Доступ к кабинетам', 'grants', 'users', 'secondary full') : ''}
       ${button('Выйти из кабинета', 'logout', null, 'secondary full')}`
     : id === account ? button('Вернуться в свой кабинет', 'own', 'arrow', 'secondary full')
     : `${identity === 'lead' ? loginForm(id) : ''}${button('Открыть для просмотра', `view:${id}`, null, 'secondary full')}`}`);
+}
+
+const profileFields = [
+  ['name', 'Имя и фамилия', 'text', 'name'],
+  ['ozonStore', 'Название магазина на Ozon', 'text', 'off'],
+  ['wbStore', 'Название магазина на Wildberries', 'text', 'off'],
+  ['phone', 'Телефон', 'tel', 'tel'],
+  ['city', 'Город', 'text', 'address-level2'],
+];
+
+function profileSettings() {
+  if (!editable() || identity !== account) return;
+  const details = state.profiles?.[account] || {};
+  modal('Настройки профиля', `${button('К профилю', `account:${account}`, 'arrow', 'secondary')}
+    <form id="profile-settings">${profileFields.map(([key, label, type, autocomplete]) =>
+      `<label>${label}<input name="${key}" type="${type}" autocomplete="${autocomplete}" value="${escape(details[key] || '')}" maxlength="100"></label>`).join('')}
+    <button class="primary full">Сохранить профиль</button></form>`);
 }
 
 function loginForm(id) {
@@ -653,6 +672,7 @@ document.addEventListener('click', async event => {
         render();
         break;
       case 'account': profile(id); break;
+      case 'profile-settings': profileSettings(); break;
       case 'stage': {
         const stage = cycleStages[id];
         if (stage) modal(stage[0], `<p class="cycle-explanation">${stage[1]}</p>`);
@@ -738,13 +758,22 @@ document.addEventListener('click', async event => {
 
 document.addEventListener('submit', async event => {
   const form = event.target;
-  if (!['login', 'grant', 'reserve', 'movement', 'pickup', 'pickup-complete', 'trade-give', 'trade-entry', 'message'].includes(form.id)) return;
+  if (!['login', 'profile-settings', 'grant', 'reserve', 'movement', 'pickup', 'pickup-complete', 'trade-give', 'trade-entry', 'message'].includes(form.id)) return;
   event.preventDefault();
   const inputs = Object.fromEntries(new FormData(form));
   const submit = event.submitter || form.querySelector('button');
   submit.disabled = true;
   try {
     switch (form.id) {
+      case 'profile-settings': {
+        if (!editable() || identity !== account) return;
+        const id = account;
+        const details = Object.fromEntries(profileFields.map(([key]) => [key, inputs[key].trim()]));
+        await commit(next => { (next.profiles ||= {})[id] = details; });
+        profile(id);
+        notify('Профиль сохранён');
+        break;
+      }
       case 'login': {
         const id = form.dataset.id || inputs.username?.trim().toLowerCase();
         if (!Object.hasOwn(accounts, id) || inputs.password !== '2468' ||
