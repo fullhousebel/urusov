@@ -2,19 +2,27 @@ import { accounts, markets, statuses, initial, sum, date, reserved, available, r
 import { trades, tradeEvents, ownGoods, giveGoods, involved, returnGoods, recordTradeEvent,
   recordTradePayment, tradeReceiptLimit, recordTradeReceipt, tradeAmount } from './trade.js?v=18';
 
+const carton = (x, y, marked = false) => `<g transform="translate(${x} ${y})" stroke-width="1.05">
+  <path d="M0 2.8 5 0l5 2.8L5 5.6z" fill="currentColor" fill-opacity=".12"/>
+  <path d="M0 2.8 5 5.6v5L0 7.8z" fill="currentColor" fill-opacity=".22"/>
+  <path d="m5 5.6 5-2.8v5l-5 2.8z" fill="currentColor" fill-opacity=".42"/>
+  ${marked ? '<path d="m6.3 7.7 1.25-2 1.25.65m-1.25-.65v2.55" stroke-width="1.15"/>' : ''}
+</g>`;
+
 const icons = {
-  home: '<path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/>',
-  boxes: '<rect x="7.5" y="3" width="9" height="8" rx="1"/><rect x="2" y="12.5" width="9" height="8" rx="1"/><rect x="13" y="12.5" width="9" height="8" rx="1"/><path d="M12 3v2.5m-5.5 7V15m11-2.5V15"/>',
-  marketplace: '<path d="M3 9l2-5h14l2 5v2a2.25 2.25 0 0 1-4.5 0 2.25 2.25 0 0 1-4.5 0 2.25 2.25 0 0 1-4.5 0A2.25 2.25 0 0 1 3 11zM8.5 4l-1 5m8-5 1 5M3 9h18M5 13.5V21h14v-7.5M9 21v-5h5v5"/>',
+  home: '<path d="M3.3 10.4 11 4l7.8 6.4V21H3.3z" fill="currentColor" fill-opacity=".12"/><path d="m18.8 10.4 2.2-1.5v10.5L18.8 21z" fill="currentColor" fill-opacity=".4"/><path d="M1.5 11.6 11 3.5l4.8 1.2 6.9 5.8-3.1 2.3L11 5.6l-8.3 7z" fill="currentColor" fill-opacity=".3"/><path d="M6.5 21v-6h3.2v6m4.2-7.5h2.3v2.7h-2.3z" stroke-width="1.35"/>',
+  boxes: `${carton(1, 11)}${carton(13, 11)}${carton(7, 2, true)}`,
+  marketplace: '<path d="M4.6 11.3h13V21h-13z" fill="currentColor" fill-opacity=".14"/><path d="m17.6 11.3 2.8-1.7v9.8L17.6 21z" fill="currentColor" fill-opacity=".38"/><path d="M2.4 10.6 5.6 5h12.6l3.2 5.6v1.3a2.1 2.1 0 0 1-4.2 0 2.1 2.1 0 0 1-4.2 0 2.1 2.1 0 0 1-4.2 0 2.1 2.1 0 0 1-4.2 0l-2.2-.5z" fill="currentColor" fill-opacity=".2"/><path d="M8.8 5 7.2 10.5m5-5.5v5.5m2.8-5.5 1.6 5.5M7 21v-4h3.1v4m3-4h2.2" stroke-width="1.25"/>',
   box: '<path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5m-9 5v8M7.5 5.5l9 5"/>',
   clipboard: '<rect x="5" y="5" width="14" height="16" rx="2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6m-6 4h6"/>',
-  chat: '<path d="M20 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.5-3.5a8.5 8.5 0 1 1 14.5-5z"/><path d="M8 11h7m-7 4h4"/>',
+  chat: '<path d="M10 7.3h7a4 4 0 0 1 4 4v3.8l1.5 3.2-4-.7H10z" fill="currentColor" fill-opacity=".32"/><path d="M6.4 4.1h7.5a4.6 4.6 0 0 1 4.6 4.6v2.6a4.6 4.6 0 0 1-4.6 4.6H7l-4.6 2 .8-4a4.7 4.7 0 0 1-1.4-3.3V8.7a4.6 4.6 0 0 1 4.6-4.6z" fill="var(--paper)"/><path d="M6.1 8.7h7.8m-7.8 3.1H11" stroke-width="1.25"/>',
   pin: '<path d="M20 10c0 5-8 11-8 11S4 15 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="2.5"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>',
   down: '<path d="m6 9 6 6 6-6"/>',
   arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
   route: '<circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h8a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h8"/>',
   truck: '<path d="M4 17H2.5V5.5h12v5H18l3.5 4V17H20m-5.5-6.5V17H9m5.5 0h1"/><circle cx="6.5" cy="17.5" r="2.4"/><circle cx="17.7" cy="17.5" r="2.4"/>',
+  delivery: '<path d="M2.3 5h11.8v9.9H2.3z" fill="currentColor" fill-opacity=".17"/><path d="m2.3 5 2.4-1.6h11.8L14.1 5z" fill="currentColor" fill-opacity=".35" stroke-width="1.2"/><path d="M14.1 9.5h4.2l3.3 3.8v3.9h-2.1m-5.4-7.7v7.7m0 0h1m-5.7 0h4.7M4.7 17.2H2.3v-2.3" stroke-width="1.45"/><path d="M15.9 10.8h1.7l1.8 2.1h-3.5z" fill="currentColor" fill-opacity=".35" stroke-width=".8"/><circle cx="7" cy="17.5" r="2.2" fill="var(--paper)"/><circle cx="17.3" cy="17.5" r="2.2" fill="var(--paper)"/>',
   scan: '<path d="M3 8V4h4m10 0h4v4m0 8v4h-4m-10 0H3v-4M7 8v8m3-8v8m4-8v8m3-8v8"/>',
   wallet: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M21 10h-6a2 2 0 0 0 0 4h6m-6-2h1"/>',
   basket: '<path d="M2.5 10h19M4 10l2 10h12l2-10M7 10l3-6m7 6-3-6m-4.5 9 .5 4m4.5-4-.5 4"/>',
@@ -56,7 +64,7 @@ let catalogQuery = '';
 let catalogStatus = '';
 let channelId = 'ozon';
 let timer;
-const tabs = { home: ['home', 'Главная'], stock: ['boxes', 'Склад'], fbo: ['truck', 'ФБО'], platforms: ['marketplace', 'OZON | WB'], chats: ['chat', 'Чаты'] };
+const tabs = { home: ['home', 'Главная'], stock: ['boxes', 'Склад'], fbo: ['delivery', 'ФБО'], platforms: ['marketplace', 'OZON | WB'], chats: ['chat', 'Чаты'] };
 const current = () => {
   const page = location.hash.slice(1);
   if (page === 'ozon') return 'platforms';
@@ -236,7 +244,7 @@ function render() {
   }
   document.querySelector('#account').innerHTML = `<button class="account" data-action="account:${account}">${avatar(account)}<span><strong>${accounts[account].name}</strong><small>${viewOnly ? 'Просмотр' : accounts[account].role}</small></span>${icon('down', 15)}</button>`;
   document.querySelector('#navigation').innerHTML = Object.entries(tabs).map(([id, [symbol, title]]) =>
-    `<a href="#${id}" ${id === page ? 'aria-current="page"' : ''} ${id === 'fbo' ? 'aria-label="Заявки ФБО"' : ''}>${icon(symbol, 21)}<span>${title}</span></a>`).join('');
+    `<a href="#${id}" ${id === page ? 'aria-current="page"' : ''} ${id === 'fbo' ? 'aria-label="Заявки ФБО"' : ''}>${icon(symbol, 24)}<span>${title}</span></a>`).join('');
   main.innerHTML = { home, stock, fbo, platforms: catalog, chats }[page]();
   const messages = main.querySelector('.messages');
   if (messages) messages.scrollTop = messages.scrollHeight;
