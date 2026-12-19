@@ -1,4 +1,5 @@
 export const accounts = {
+  factory: { name: 'Фабрика', role: 'Представитель фабрики', initials: 'Ф', tone: 'green' },
   lead: { name: 'Таулан', role: 'Руководитель', initials: 'Т', tone: 'blue' },
   otabek: { name: 'Отабек', role: 'Амбассадор', initials: 'О', tone: 'violet' },
   rus: { name: 'РУСЬ ЭВА', role: 'Селлер', initials: 'РЭ', tone: 'green' },

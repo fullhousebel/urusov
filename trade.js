@@ -1,9 +1,9 @@
-import { accounts, available, date, sum } from './model.js?v=23';
+import { accounts, available, date, sum } from './model.js?v=31';
 
 export const trades = state => state.trades || [];
 export const tradeEvents = state => state.tradeEvents || [];
 export const ownGoods = item => !item.onConsignment;
-const shop = id => id !== 'lead' && Object.hasOwn(accounts, id);
+const shop = id => !['lead', 'factory'].includes(id) && Object.hasOwn(accounts, id);
 const count = n => Number.isSafeInteger(n) && n > 0 && n <= 999999;
 const validDate = day => /^\d{4}-\d{2}-\d{2}$/.test(day) &&
   Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day && day <= date();

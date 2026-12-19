@@ -1,6 +1,6 @@
-import { accounts, markets, statuses, initial, sum, date, reserved, available, reserve, changeOrder, orderSteps } from './model.js?v=23';
+import { accounts, markets, statuses, initial, sum, date, reserved, available, reserve, changeOrder, orderSteps } from './model.js?v=31';
 import { trades, tradeEvents, ownGoods, giveGoods, involved, returnGoods, recordTradeEvent,
-  recordTradePayment, tradeReceiptLimit, recordTradeReceipt, tradeAmount } from './trade.js?v=23';
+  recordTradePayment, tradeReceiptLimit, recordTradeReceipt, tradeAmount } from './trade.js?v=31';
 
 const carton = (x, y, marked = false) => `<g transform="translate(${x} ${y})" stroke-width="1.05">
   <path d="M0 2.8 5 0l5 2.8L5 5.6z" fill="currentColor" fill-opacity=".12"/>
@@ -48,7 +48,8 @@ const read = () => {
 
 let state = read();
 const sessionKey = 'urusov-photo:identity';
-const clients = Object.keys(accounts).filter(id => id !== 'lead');
+const clients = Object.keys(accounts).filter(id => !['lead', 'factory'].includes(id));
+const isFactory = () => identity === 'factory';
 let identity = null;
 try {
   const saved = sessionStorage.getItem(sessionKey);
@@ -72,6 +73,7 @@ const tabs = { home: ['home', 'Главная'], stock: ['boxes', 'Склад'],
 const managerTabs = { home: ['home', 'Сводка'], fbo: ['delivery', 'Заявки'], stock: ['boxes', 'Склад'],
   finance: ['wallet', 'Финансы'], shops: ['marketplace', 'Пользователи'] };
 const current = () => {
+  if (isFactory()) return 'home';
   const page = location.hash.slice(1);
   if (page === 'ozon') return 'platforms';
   return Object.hasOwn(tabs, page) || (identity === 'lead' && Object.hasOwn(managerTabs, page)) ? page : 'home';
@@ -140,7 +142,7 @@ function shops(showTitle = true) {
         profileAudience().includes(id) ? button('Профиль', `account:${id}`, null, 'secondary') : ''}</div>`;
   }).join('');
   return `${showTitle ? sectionTitle('Пользователи') : ''}<div class="client-list">${rows}</div>
-    ${managesFbo() ? `<div class="actions team-actions">${button('Настроить доступ', 'grants', 'users', 'secondary')}${button('Роли команды', 'team-roles', null, 'secondary')}</div>` : ''}`;
+    ${managesFbo() ? `<div class="actions team-actions">${button('Настроить доступ', 'grants', 'users', 'secondary')}${button('Роли команды', 'team-roles', null, 'secondary')}${button('Доступ к вывозам', 'pickup-access', null, 'secondary')}</div>` : ''}`;
 }
 
 function managerHome() {
@@ -164,6 +166,7 @@ function managerHome() {
 }
 
 function home() {
+  if (isFactory()) return `<section class="cabinet-header"><h1>Вывозы фабрики</h1></section><section class="cabinet-section">${pickupCards()}</section>`;
   if (managesFbo()) return managerHome();
   return `<section class="cabinet-header"><div><p>${viewOnly ? 'Просмотр кабинета' : role(account)}</p>
     <h1>${accounts[account].name}</h1></div>${avatar(account, 'large')}</section>
@@ -353,7 +356,7 @@ function render() {
     return;
   }
   document.querySelector('#account').innerHTML = `<button class="account" data-action="account:${account}">${avatar(account)}<span><strong>${accounts[account].name}</strong><small>${viewOnly ? 'Просмотр' : role(account)}</small></span>${icon('down', 15)}</button>`;
-  document.querySelector('#navigation').innerHTML = Object.entries(identity === 'lead' ? managerTabs : tabs).map(([id, [symbol, title]]) =>
+  document.querySelector('#navigation').innerHTML = Object.entries(isFactory() ? { home: ['truck', 'Вывозы'] } : identity === 'lead' ? managerTabs : tabs).map(([id, [symbol, title]]) =>
     `<a href="#${id}" ${viewOnly && ['shops', 'finance'].includes(id) ? 'data-action="manager-tab:' + id + '"' : ''} ${id === page ? 'aria-current="page"' : ''} ${id === 'fbo' ? 'aria-label="Заявки ФБО"' : ''}>${icon(symbol, 24)}<span>${title}</span>${id === 'fbo' && pendingFbo() ? `<small class="nav-counter" aria-label="В обработке: ${pendingFbo()}">${pendingFbo()}</small>` : ''}</a>`).join('');
   main.innerHTML = (viewOnly ? `<div class="view-banner card"><span><strong>${accounts[identity].name} · ${role(identity)}</strong><small>Просмотр кабинета ${accounts[account].name}</small></span>${button('К себе', 'own', null, 'secondary')}</div>` : '') +
     { home, stock, fbo, platforms: catalog, chats, shops, finance: financePage }[page]();
@@ -744,35 +747,42 @@ function updateTradeMonth() {
 
 const pickupDate = value => new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC' }).format(new Date(`${value}T00:00:00Z`));
 const validCount = value => Number.isSafeInteger(value) && value > 0;
+const canDispatch = (data = state) => !viewOnly && (identity === 'lead' || (clients.includes(identity) && data.pickupStaff?.includes(identity)));
+const pickupStatus = item => item.completed ? 'Принято на склад' : ({
+  requested: 'Ожидает подтверждения', factory: 'На согласовании с фабрикой', proposed: 'Фабрика ответила',
+  scheduled: 'Вывоз назначен', transit: 'В пути',
+})[item.stage] || 'Ожидает подтверждения';
 const pickupItems = () => state.pickups.map((item, index) => ({
   ...item, id: item.id || `legacy-${state.pickups.length - index}`,
-})).filter(item => owns(item.owner));
-const canCompletePickup = () => identity === 'lead' && account === 'lead' && editable();
+})).filter(item => isFactory() ? item.factory === identity : !viewOnly && (canDispatch() || item.owner === identity));
+const canCompletePickup = () => canDispatch();
 
-function pickupRow() {
+
+function pickupRow(row = {}) {
   return `<div class="pickup-size">
-    <label>Размер<input data-field="size" maxlength="24" required placeholder="Например, 42"></label>
-    <label>Кол-во, шт.<input data-field="quantity" type="number" min="1" max="999999" step="1" required></label>
+    <label>Размер<input data-field="size" value="${escape(row.size || '')}" maxlength="24" required placeholder="Например, 42"></label>
+    <label>Кол-во, шт.<input data-field="quantity" value="${row.quantity || ''}" type="number" min="1" max="999999" step="1" required></label>
     <button type="button" class="icon-button" data-action="pickup-remove-size" aria-label="Убрать размер">${icon('x', 16)}</button></div>`;
 }
 
-function pickupArticle() {
+function pickupArticle(article) {
   return `<fieldset class="pickup-article"><legend>Позиция</legend>
-    <label>Артикул<input data-field="sku" maxlength="60" required placeholder="Например, EVA-GR-01"></label>
-    <div class="pickup-sizes">${pickupRow()}</div>
+    <label>Артикул<input data-field="sku" value="${escape(article?.sku || '')}" maxlength="60" required placeholder="Например, EVA-GR-01"></label>
+    <div class="pickup-sizes">${article ? article.sizes.map(pickupRow).join('') : pickupRow()}</div>
     ${button('Добавить размер', 'pickup-add-size', 'plus', 'secondary')}
-    <label>Штук в коробе<input data-field="perBox" type="number" min="1" max="999999" step="1" required></label>
+    <label>Штук в коробе<input data-field="perBox" value="${article?.perBox || ''}" type="number" min="1" max="999999" step="1" required></label>
     ${button('Убрать артикул', 'pickup-remove-article', null, 'secondary')}</fieldset>`;
 }
 
 function pickup() {
-  if (!editable()) return pickupList();
+  if (!editable() || isFactory()) return pickupList();
   modal('Забрать груз с фабрики', `<div class="pickup-actions">${button('Заявки и история', 'pickup-list', 'clipboard', 'secondary')}</div>
-    <form id="pickup" class="pickup-form">${account === 'lead' ? `<label>Для какого магазина<select name="owner" required>
+    <form id="pickup" class="pickup-form">${canDispatch() ? `<label>Для какого магазина<select name="owner" required>
     <option value="">Выберите магазин</option>${clients.map(id => `<option value="${id}">${accounts[id].name}</option>`).join('')}</select></label>`
     : `<p class="hint">Магазин · ${accounts[account].name}</p>`}
     <label>Откуда забрать груз<input name="origin" maxlength="150" required placeholder="Город и адрес"></label>
-    <label>Дата вывоза<input type="date" name="scheduled" value="${date()}" required></label>
+    ${canDispatch() ? '<label>Фабрика<select name="factory"><option value="">Без представителя</option><option value="factory">Представитель фабрики</option></select></label>' : ''}
+    <label>Предлагаемая дата<input type="date" name="scheduled" value="${date()}" required></label>
     <div id="pickup-articles">${pickupArticle()}</div>
     ${button('Добавить артикул', 'pickup-add-article', 'plus', 'secondary')}
     <label>Комментарий к вывозу<textarea name="cargo" maxlength="400" placeholder="Например, удобное время или контакт на месте"></textarea></label>
@@ -790,6 +800,19 @@ function readPickupArticles(form) {
       quantity: Number(row.querySelector('[data-field="quantity"]').value),
     })),
   }));
+}
+
+function findPickup(data, id) {
+  return data.pickups.find((item, index) => (item.id || `legacy-${data.pickups.length - index}`) === id);
+}
+
+function checkedPickupArticles(form, allowZero = false) {
+  const articles = readPickupArticles(form);
+  if (!articles.length || articles.some(article => !article.sku || !validCount(article.perBox) ||
+    !article.sizes.length || article.sizes.some(row => !row.size || !(validCount(row.quantity) || (allowZero && row.quantity === 0))))) {
+    throw new Error('Заполните артикул, размеры, количество и штук в коробе.');
+  }
+  return articles;
 }
 
 function pickupTotals(articles) {
@@ -820,36 +843,60 @@ function updatePickupSummary() {
   }
 }
 
-function pickupList() {
+function pickupCards() {
   const items = pickupItems();
   const cards = done => items.filter(item => Boolean(item.completed) === done).map(item =>
-    `<button class="finance-row pickup-record" type="button" data-action="pickup-detail:${item.id}"><span><strong>${accounts[item.owner].name}</strong>
+    `<button class="finance-row pickup-record" type="button" data-action="pickup-detail:${item.id}"><span><strong>${accounts[item.owner].name} · ${pickupStatus(item)}</strong>
       <small>${pickupDate(item.scheduled || item.date)} · ${escape(item.origin)}</small></span>${icon('chevron', 17)}</button>`).join('');
-  modal('Заявки на вывоз', `${editable() ? button('Новая заявка','pickup','plus','secondary') : ''}
-    <h3>Запланировано</h3>${cards(false) || empty('Нет открытых заявок.')}
-    <h3>История</h3>${cards(true) || empty('Завершённых заявок пока нет.')}`, 'pickup-dialog');
+  return `<h3>В работе</h3>${cards(false) || empty('Нет открытых заявок.')}
+    <h3>История</h3>${cards(true) || empty('Завершённых заявок пока нет.')}`;
+}
+
+function pickupList() {
+  modal('Заявки на вывоз', `${editable() && !isFactory() ? button('Новая заявка','pickup','plus','secondary') : ''}${pickupCards()}`, 'pickup-dialog');
 }
 
 function pickupDetail(id) {
   const item = pickupItems().find(request => request.id === id);
   if (!item) return;
-  const details = item.articles?.map(article => `<div class="finance-row"><div><strong>${escape(article.sku)}</strong><small>${article.sizes.map(row =>
+  const lines = articles => articles?.map(article => `<div class="finance-row"><div><strong>${escape(article.sku)}</strong><small>${article.sizes.map(row =>
     `${escape(row.size)} · ${fmt.format(row.quantity)} шт.`).join(' / ')} · ${fmt.format(article.perBox)} шт. в коробе</small></div></div>`).join('') || '';
+  const stage = item.stage || 'requested';
+  const actions = !item.completed && canCompletePickup() ? ({
+    requested: button('Назначить вывоз', `pickup-schedule:${id}`, null),
+    proposed: button('Подтвердить ответ фабрики', `pickup-step:${id}:accept`, null),
+    scheduled: button('Груз забран', `pickup-step:${id}:collect`, null),
+    transit: `<form id="pickup-complete" data-id="${id}">
+      <label>Результат<select name="condition" required><option value="match">Всё совпало</option><option value="mismatch">Есть расхождения</option></select></label>
+      <div id="pickup-articles" hidden>${pickupArticle()}</div>
+      <button type="button" class="secondary" data-action="pickup-add-article" hidden>Добавить позицию</button>
+      <label>Комментарий<textarea name="comment" maxlength="400"></textarea></label>
+      <button class="primary full">Принять на склад</button></form>`,
+  })[stage] || '' : '';
   modal('Заявка на вывоз', `${button('К заявкам и истории','pickup-list',null,'secondary')}
-    <dl class="details"><dt>Магазин</dt><dd>${accounts[item.owner].name}</dd>
-    <dt>${item.scheduled ? 'Дата вывоза' : 'Дата заявки'}</dt><dd>${pickupDate(item.scheduled || item.date)}</dd>
-    <dt>Адрес</dt><dd>${escape(item.origin)}</dd>
+    <dl class="details"><dt>Статус</dt><dd>${pickupStatus(item)}</dd><dt>Магазин</dt><dd>${accounts[item.owner].name}</dd>
+    <dt>Дата</dt><dd>${pickupDate(item.scheduled || item.date)}</dd><dt>Адрес</dt><dd>${escape(item.origin)}</dd>
     ${item.cargo ? `<dt>Комментарий</dt><dd>${escape(item.cargo)}</dd>` : ''}</dl>
-    ${details}${item.articles ? `<div class="pickup-summary">${pickupSummary(item.articles)}</div>` : ''}
-    ${item.completed ? `<dl class="details"><dt>Завершено</dt><dd>${pickupDate(item.completed.date)}</dd>
-      <dt>Проверка</dt><dd>${item.completed.condition === 'match' ? 'Груз соответствует' : 'Есть расхождения'}</dd>
-      ${item.completed.comment ? `<dt>Комментарий</dt><dd>${escape(item.completed.comment)}</dd>` : ''}</dl>`
-    : canCompletePickup() ? `<form id="pickup-complete" data-id="${id}">
-      <label class="pickup-check"><input name="collected" type="checkbox" required> Груз забран</label>
-      <label>Результат проверки<select name="condition" required><option value="">Выберите</option><option value="match">Груз соответствует</option><option value="mismatch">Есть расхождения</option></select></label>
-      <label>Комментарий к проверке<textarea name="comment" maxlength="400" placeholder="Что соответствует или что отличается"></textarea></label>
-      <button class="primary full">Завершить и отправить в историю</button></form>` : ''}`, 'pickup-dialog');
+    <h3>${item.agreed ? 'Согласованный груз' : 'Запрошенный груз'}</h3>${lines(item.agreed || item.articles)}
+    ${item.proposal ? `<h3>Ответ фабрики · ${pickupDate(item.proposal.day)}</h3>${lines(item.proposal.articles)}<p>${escape(item.proposal.note)}</p>` : ''}
+    ${item.completed?.comment ? `<p>${escape(item.completed.comment)}</p>` : ''}
+    ${item.completed?.received ? `<h3>Фактически принято</h3>${lines(item.completed.received)}` : ''}
+    ${isFactory() && stage === 'factory' ? button('Ответить на заявку', `pickup-reply:${id}`, null) : ''}${actions}`, 'pickup-dialog');
+  const actual = dialog.querySelector('#pickup-complete');
+  if (actual) for (const input of actual.querySelectorAll('#pickup-articles input')) input.disabled = true;
 }
+
+function pickupEdit(id, reply) {
+  const item = pickupItems().find(request => request.id === id);
+  if (!item || (reply ? !isFactory() || item.stage !== 'factory' : !canDispatch() || (item.stage || 'requested') !== 'requested')) return;
+  modal(reply ? 'Ответ фабрики' : 'Назначить вывоз', `<form id="${reply ? 'pickup-proposal' : 'pickup-date'}" data-id="${id}">
+    <label>Дата вывоза<input type="date" name="scheduled" value="${escape(item.scheduled || item.date)}" required></label>
+    ${reply ? `<div id="pickup-articles">${(item.articles || [null]).map(pickupArticle).join('')}</div>
+      ${button('Добавить позицию', 'pickup-add-article', 'plus', 'secondary')}<label>Комментарий<textarea name="note" maxlength="400"></textarea></label>`
+      : '<label>Отправить фабрике<select name="factory"><option value="">Согласовано по телефону</option><option value="factory">Представитель фабрики</option></select></label>'}
+    <button class="primary full">Сохранить</button></form>`, 'pickup-dialog');
+}
+
 
 function report() {
   const shipped = orders().filter(order => order.status === 'shipped');
@@ -869,6 +916,7 @@ document.addEventListener('click', async event => {
   if (!target) return;
   const [action, id, productId] = target.dataset.action.split(':');
   try {
+    if (isFactory() && !['account', 'logout', 'close', 'pickup-list', 'pickup-detail', 'pickup-reply', 'pickup-add-article', 'pickup-add-size', 'pickup-remove-article', 'pickup-remove-size', 'profile-settings'].includes(action)) return;
     switch (action) {
       case 'market':
         state.market = id;
@@ -935,6 +983,23 @@ document.addEventListener('click', async event => {
       case 'trade-detail': tradeDetail(id); break;
       case 'trade-entry': tradeEntry(id, productId); break;
       case 'trade-month': tradeMonth(); break;
+      case 'pickup-access':
+        if (identity === 'lead' && !viewOnly) modal('Доступ к вывозам', `<form id="pickup-access">${clients.map(shop => `<label class="check-row"><input type="checkbox" name="staff" value="${shop}" ${state.pickupStaff?.includes(shop) ? 'checked' : ''}>${accounts[shop].name}</label>`).join('')}<button class="primary full">Сохранить</button></form>`);
+        break;
+      case 'pickup-schedule': pickupEdit(id, false); break;
+      case 'pickup-reply': pickupEdit(id, true); break;
+      case 'pickup-step': {
+        if (!canDispatch()) return;
+        await commit(next => {
+          const item = findPickup(next, id);
+          if (!canDispatch(next) || !item || item.completed) throw new Error('Заявка недоступна.');
+          if (productId === 'accept' && item.stage === 'proposed') {
+            item.scheduled = item.proposal.day; item.agreed = item.proposal.articles; item.stage = 'scheduled';
+          } else if (productId === 'collect' && item.stage === 'scheduled') item.stage = 'transit';
+          else throw new Error('Статус заявки уже изменился.');
+        });
+        render(); pickupDetail(id); break;
+      }
       case 'pickup': pickup(); break;
       case 'pickup-list': pickupList(); break;
       case 'pickup-detail': pickupDetail(id); break;
@@ -980,7 +1045,8 @@ document.addEventListener('click', async event => {
 
 document.addEventListener('submit', async event => {
   const form = event.target;
-  if (!['login', 'service-entry', 'team-roles', 'profile-settings', 'grant', 'reserve', 'movement', 'pickup', 'pickup-complete', 'trade-give', 'trade-entry', 'message'].includes(form.id)) return;
+  if (isFactory() && !['pickup-proposal', 'profile-settings'].includes(form.id)) return;
+  if (!['login', 'pickup-date', 'pickup-proposal', 'pickup-access', 'service-entry', 'team-roles', 'profile-settings', 'grant', 'reserve', 'movement', 'pickup', 'pickup-complete', 'trade-give', 'trade-entry', 'message'].includes(form.id)) return;
   event.preventDefault();
   const inputs = Object.fromEntries(new FormData(form));
   const submit = event.submitter || form.querySelector('button');
@@ -1107,7 +1173,7 @@ document.addEventListener('submit', async event => {
       case 'pickup': {
         if (!editable()) return;
         const origin = inputs.origin.trim();
-        const owner = account === 'lead' ? inputs.owner : account;
+        const owner = canDispatch() ? inputs.owner : account;
         const articles = readPickupArticles(form);
         if (!clients.includes(owner) || !origin || !inputs.scheduled || !Number.isFinite(Date.parse(inputs.scheduled))) {
           throw new Error('Проверьте магазин, адрес и дату вывоза.');
@@ -1120,25 +1186,62 @@ document.addEventListener('submit', async event => {
           throw new Error('Добавьте разные размеры одного артикула в одну позицию.');
         }
         await commit(next => next.pickups.unshift({ id: crypto.randomUUID(), owner, origin, scheduled: inputs.scheduled,
-          cargo: inputs.cargo.trim(), articles, date: date() }));
+          cargo: inputs.cargo.trim(), articles, date: date(), market: state.market,
+          factory: canDispatch(next) && inputs.factory === 'factory' ? 'factory' : null,
+          stage: canDispatch(next) && inputs.factory === 'factory' ? 'factory' : 'requested' }));
         pickupList();
         notify('Заявка на вывоз сохранена');
         break;
       }
+      case 'pickup-access':
+        if (identity !== 'lead' || viewOnly) return;
+        await commit(next => { next.pickupStaff = new FormData(form).getAll('staff').filter(id => clients.includes(id)); });
+        dialog.close(); notify('Доступ сохранён'); break;
+      case 'pickup-date':
+      case 'pickup-proposal': {
+        const { id } = form.dataset;
+        const reply = form.id === 'pickup-proposal';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(inputs.scheduled) || !Number.isFinite(Date.parse(inputs.scheduled))) throw new Error('Укажите дату вывоза.');
+        const articles = reply ? checkedPickupArticles(form) : null;
+        await commit(next => {
+          const item = findPickup(next, id);
+          if (!item || item.completed) throw new Error('Заявка недоступна.');
+          if (reply && isFactory() && item.factory === identity && item.stage === 'factory') {
+            item.proposal = { day: inputs.scheduled, articles, note: inputs.note.trim() }; item.stage = 'proposed';
+          } else if (!reply && canDispatch(next) && (item.stage || 'requested') === 'requested') {
+            item.scheduled = inputs.scheduled; item.factory = inputs.factory === 'factory' ? 'factory' : null;
+            item.stage = item.factory ? 'factory' : 'scheduled';
+          } else throw new Error('Статус заявки уже изменился или нет доступа.');
+        });
+        render(); pickupDetail(id); break;
+      }
       case 'pickup-complete': {
         if (!canCompletePickup()) return;
-        const id = form.dataset.id;
+        const { id } = form.dataset;
         const comment = inputs.comment.trim();
-        if (inputs.collected !== 'on' || !['match', 'mismatch'].includes(inputs.condition)) throw new Error('Отметьте вывоз и результат проверки.');
-        if (inputs.condition === 'mismatch' && !comment) throw new Error('Опишите расхождения в комментарии.');
+        const mismatch = inputs.condition === 'mismatch';
+        if (mismatch && !comment) throw new Error('Опишите расхождения.');
+        const actual = mismatch ? checkedPickupArticles(form, true) : null;
         await commit(next => {
-          const item = next.pickups.find((request, index) => (request.id || `legacy-${next.pickups.length - index}`) === id);
-          if (!item || item.completed) throw new Error('Заявка уже завершена или недоступна.');
-          item.completed = { date: date(), condition: inputs.condition, comment };
+          const item = findPickup(next, id);
+          if (!canDispatch(next) || !item || item.stage !== 'transit' || item.completed) throw new Error('Заявка недоступна.');
+          const received = actual || item.agreed || item.articles;
+          if (!received?.length) throw new Error('Укажите фактически принятый груз.');
+          const market = item.market || next.market;
+          for (const article of received) {
+            let product = next.products.find(row => row.owner === item.owner && row.market === market && row.sku.toUpperCase() === article.sku.toUpperCase() && !row.onConsignment);
+            if (!product) {
+              product = { id: crypto.randomUUID(), owner: item.owner, market, sku: article.sku, name: article.sku, sizes: {} };
+              next.products.push(product);
+            }
+            for (const row of article.sizes) if (row.quantity) Object.defineProperty(product.sizes, row.size, {
+              value: (Object.hasOwn(product.sizes, row.size) ? product.sizes[row.size] : 0) + row.quantity,
+              writable: true, enumerable: true, configurable: true,
+            });
+          }
+          item.completed = { date: date(), condition: mismatch ? 'mismatch' : 'match', comment, received };
         });
-        pickupList();
-        notify('Заявка перемещена в историю');
-        break;
+        render(); pickupDetail(id); notify('Груз принят на склад'); break;
       }
       case 'message': {
         if (!editable() || !inputs.body.trim()) return;
@@ -1177,6 +1280,16 @@ document.addEventListener('input', event => {
 });
 
 document.addEventListener('change', async event => {
+  if (event.target.form?.id === 'pickup-complete' && event.target.name === 'condition') {
+    const form = event.target.form;
+    const mismatch = event.target.value === 'mismatch';
+    form.querySelector('#pickup-articles').hidden = !mismatch;
+    form.querySelector('[data-action="pickup-add-article"]').hidden = !mismatch;
+    for (const input of form.querySelectorAll('#pickup-articles input')) {
+      input.disabled = !mismatch;
+      if (input.dataset.field === 'quantity') input.min = 0;
+    }
+  }
   const input = event.target;
   if (input.id === 'trade-month') updateTradeMonth();
   if (input.form?.id === 'trade-give' && input.name === 'product') tradeGiveChoices();
