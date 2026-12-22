@@ -1,6 +1,6 @@
 @font-face {
-  font-family:"Bebas Neue";
-  src:url('./assets/fonts/BebasNeue-Regular.ttf') format('truetype');
+  font-family:"Oranienbaum";
+  src:url('./assets/fonts/Oranienbaum-Regular.ttf') format('truetype');
   font-style:normal; font-weight:400; font-display:swap;
 }
 @font-face {
@@ -13,8 +13,8 @@
   --bg:#f4ebdf; --paper:#fffaf2; --ink:#30231d; --muted:#69554a; --line:#82573730;
   --accent:#75401f; --wash:#f3dfc5; --action:#5a3626; --shadow:0 10px 24px #53311c13;
   --width:700px;
-  font-family:"Bebas Neue";
-  font-synthesis:none;
+  font-family:"Oranienbaum", Georgia, serif;
+  font-synthesis:weight;
   color:var(--ink); background:var(--bg);
 }
 :root[data-market="ozon"] { --accent:#174d99; --wash:#e8effb; --action:#245ca8; }
@@ -378,7 +378,7 @@ html[data-page="home"] .welcome { background-image: linear-gradient(180deg, tran
   color: #fff2dd;
   background: radial-gradient(ellipse at 92% 10%, #405e48, transparent 62%), linear-gradient(140deg, #163129, #091f19);
 }
-.entry-intro h1 { margin-bottom: 10px; font-size: clamp(30px, 7vw, 44px); line-height: 1.03; }
+.entry-intro h1 { margin-bottom: 10px; font: 700 clamp(30px, 7vw, 44px)/1.03 "Bebas Neue", sans-serif; }
 .entry-intro p { max-width: 46ch; color: #f0dfc7; font-size: 16px; line-height: 1.4; }
 .entry-intro p + p { margin-top: 8px; }
 .entry-panel .role-picker { border-radius: 0; background: linear-gradient(145deg, #fffbf3, #f3e5cf); }

@@ -1,7 +1,7 @@
 const prefix = `fulltaur-shell:${self.registration.scope}:`;
-const cacheName = `${prefix}v31`;
-const shell = ['./', './index.html', './style.css?v=30', './app.js?v=31', './model.js?v=31', './trade.js?v=31',
-  './manifest.webmanifest?v=19', './assets/icon-192.png?v=14', './assets/icon-512.png?v=14', './assets/icon-maskable-512.png?v=14', './assets/fonts/BebasNeue-Regular.ttf', './assets/fonts/BebasNeue-Bold.ttf', './assets/process-v28.webp', './assets/brand-mark.webp?v=12',
+const cacheName = `${prefix}v33`;
+const shell = ['./', './index.html', './style.css?v=32', './app.js?v=31', './model.js?v=31', './trade.js?v=31',
+  './manifest.webmanifest?v=19', './assets/icon-192.png?v=14', './assets/icon-512.png?v=14', './assets/icon-maskable-512.png?v=14', './assets/fonts/Oranienbaum-Regular.ttf', './assets/fonts/BebasNeue-Bold.ttf', './assets/process-v28.webp', './assets/brand-mark.webp?v=12',
   './assets/photo-fbo-v24.webp', './assets/photo-home.webp', './assets/photo-icon-chats.webp', './assets/photo-icon-fbo.webp', './assets/photo-icon-home.webp', './assets/photo-icon-platforms.webp', './assets/photo-icon-stock.webp', './assets/photo-stock.webp'];
 
 self.addEventListener('install', event => {
