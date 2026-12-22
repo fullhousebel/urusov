@@ -347,7 +347,7 @@ function render() {
     document.querySelector('#account').innerHTML = '';
     document.querySelector('#navigation').innerHTML = '';
     main.innerHTML = `<div class="entry-panel">
-      <section class="entry-intro"><h1>Фулфилмент Урусов</h1>
+      <section class="entry-intro"><h1>УРУСОВ</h1>
         <p>От фабрики до Ozon и Wildberries. Забираем, храним, упаковываем и отгружаем товар.</p>
         <p>В личном кабинете можно подать заявку на поставку и следить за остатками и отгрузками.</p>
       </section>
