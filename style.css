@@ -1,7 +1,7 @@
 @font-face {
-  font-family:"Oranienbaum";
-  src:url('./assets/fonts/Oranienbaum-Regular.ttf') format('truetype');
-  font-style:normal; font-weight:400; font-display:swap;
+  font-family:"Golos Text";
+  src:url('./assets/fonts/GolosText.woff2') format('woff2');
+  font-style:normal; font-weight:400 900; font-display:swap;
 }
 @font-face {
   font-family:"Bebas Neue";
@@ -13,8 +13,8 @@
   --bg:#f4ebdf; --paper:#fffaf2; --ink:#30231d; --muted:#69554a; --line:#82573730;
   --accent:#75401f; --wash:#f3dfc5; --action:#5a3626; --shadow:0 10px 24px #53311c13;
   --width:700px;
-  font-family:"Oranienbaum", Georgia, serif;
-  font-synthesis:weight;
+  font-family:"Golos Text", system-ui, sans-serif;
+  font-synthesis:none;
   color:var(--ink); background:var(--bg);
 }
 :root[data-market="ozon"] { --accent:#174d99; --wash:#e8effb; --action:#245ca8; }
