@@ -4,7 +4,7 @@
  background:var(--navy);box-shadow:none;border-bottom:1px solid #57677e69;
 }
 .brand-bar {display:flex;align-items:center;justify-content:space-between;gap:4px;padding:2px 9px 2px 12px}
-.elbrus-link {position:relative;display:block;flex:0 1 270px;min-width:0}
+.elbrus-link {position:relative;display:block;flex:1 1 0;min-width:0}
 .elbrus-strip {width:100%;aspect-ratio:345/60;display:block;overflow:hidden;position:relative}
 .elbrus-strip img {display:block;position:absolute;width:257.1%;max-width:none;left:-136.8%;top:-43%}
 .account-shortcut {flex:none;width:44px;height:44px;color:#e5edf8;background:transparent}
@@ -59,7 +59,6 @@ nav [data-act="go:factory"] svg {transform:scaleX(-1)}
 #app main .size-row>.line {width:100%}
 @media(min-width:575px){
  .brand-bar,.work-context {padding-inline:19px}
- .elbrus-link {flex-basis:305px}
  .fbs-shortcut {font-size:13px}
 }
 @media(max-width:365px){
