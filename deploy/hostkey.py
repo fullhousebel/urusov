@@ -20,25 +20,35 @@ USER = "urusov"
 RAW = "https://raw.githubusercontent.com/fullhousebel/urusov"
 BRANCH = "refs/heads/deploy/hostkey"
 DOMAIN = "ffurusov.ru"
-CADDY = """# URUSOV test site
+# Caddy 2.6.2 defaults include a retired ZeroSSL registration endpoint.
+# Use HTTP-01 for issuance and renewal. Browser traffic still redirects to TLS.
+CADDY = """{
+	cert_issuer acme https://acme-v02.api.letsencrypt.org/directory {
+		disable_tlsalpn_challenge
+	}
+}
+
+# URUSOV test site
 ffurusov.ru {
-    root * /srv/urusov/site/current
-    encode gzip
-    header {
-        Cache-Control "no-store"
-        X-Content-Type-Options nosniff
-        X-Frame-Options DENY
-        Referrer-Policy no-referrer
-        X-Robots-Tag "noindex, nofollow"
-        Content-Security-Policy "default-src 'self'; connect-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
-    }
-    file_server
+	root * /srv/urusov/site/current
+	encode gzip
+	header {
+		Cache-Control "no-store"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		X-Robots-Tag "noindex, nofollow"
+		Content-Security-Policy "default-src 'self'; connect-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"
+	}
+	file_server
 }
 
 www.ffurusov.ru {
-    redir https://ffurusov.ru{uri} permanent
+	redir https://ffurusov.ru{uri} permanent
 }
 """
+OLD_CADDY = CADDY[CADDY.index("# URUSOV test site"):].expandtabs(4)
+CONFIG = Path("/etc/caddy/Caddyfile")
 # No repository checkout, internal docs, passwords or service worker in the web root.
 FILES = """
 assets/fonts/GolosText.woff2
@@ -164,6 +174,24 @@ def add_key():
     print("Сверь отпечаток сервера выше при первом подключении по SSH.")
 
 
+def certificate_errors():
+    logs = sp.run(["journalctl", "-u", "caddy", "--since=-3min", "-n", "150",
+                   "--no-pager", "-o", "cat"], capture_output=True, text=True)
+    messages = []
+    for line in logs.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get("level") != "error":
+            continue
+        detail = event.get("error") or event.get("msg")
+        if detail:
+            messages.append(f'{event.get("identifier", "")} {event.get("challenge_type", "")} {detail}')
+    for message in messages[-4:]:
+        print(message[:400])
+
+
 def verify():
     sha = (ROOT / "current").resolve().name
     url = "https://" + DOMAIN
@@ -181,6 +209,7 @@ def verify():
             break
         except sp.CalledProcessError as error:
             if time.monotonic() >= deadline:
+                certificate_errors()
                 raise SystemExit(f"{error.cmd[-1]}: {error.stderr.decode().strip()} — проверь DNS, порты 80/443 и журнал Caddy.")
             time.sleep(4)
     require(b"data-operations" in sp.check_output(curl + [url + "/"]), "Проверь главную")
@@ -191,9 +220,40 @@ def verify():
     print("HTTPS OK", url, sha)
 
 
+def configure_https(config, *, existing=False):
+    original = config.read_text()
+    backup = BASE / "Caddyfile.original"
+    if existing:
+        require((BASE / ".hostkey-install").exists() and (ROOT / "current/index.html").is_file(),
+                "Не найдена установка УРУСОВ")
+    if existing or backup.exists():
+        require(original in (CADDY, OLD_CADDY) or (not existing and original == backup.read_text()),
+                "Caddyfile изменён вручную. Проверь перед заменой.")
+    proposed = config.with_name("Caddyfile.urusov")
+    proposed.write_text(CADDY)
+    run("caddy", "validate", "--config", proposed, "--adapter", "caddyfile")
+    if not backup.exists():
+        shutil.copy2(config, backup)
+    if original != CADDY:
+        shutil.copy2(config, BASE / "Caddyfile.previous")
+        proposed.replace(config)
+    else:
+        proposed.unlink()
+    try:
+        run("systemctl", "enable", "--now", "caddy")
+        if original != CADDY:
+            run("systemctl", "reload", "caddy")
+    except sp.CalledProcessError:
+        if original != CADDY:
+            proposed.write_text(original)
+            proposed.replace(config)
+            run("systemctl", "reload", "caddy")
+        raise
+
+
 def install():
     require('VERSION_ID="24.04"' in Path("/etc/os-release").read_text(), "Ожидается Ubuntu 24.04")
-    config = Path("/etc/caddy/Caddyfile")
+    config = CONFIG
     marker = BASE / ".hostkey-install"
     if not marker.exists():
         require(not BASE.exists() and not Path(CLI).exists() and not config.exists(),
@@ -213,20 +273,10 @@ def install():
             env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
     run("install", "-m", "0755", Path(__file__).resolve(), CLI)
     run(CLI, "update", *sys.argv[2:])
-    proposed = config.with_name("Caddyfile.urusov")
-    proposed.write_text(CADDY)
-    run("caddy", "validate", "--config", proposed, "--adapter", "caddyfile")
-    backup = BASE / "Caddyfile.original"
-    if not backup.exists():
-        shutil.copy2(config, backup)
-    elif config.read_text() not in (CADDY, backup.read_text()):
-        raise SystemExit("Caddyfile изменён вручную. Проверь перед заменой.")
-    proposed.replace(config)
     if shutil.which("ufw") and b"Status: active" in sp.check_output(["ufw", "status"], env=dict(os.environ, LC_ALL="C")):
         for port in ("80/tcp", "443/tcp"):
             run("ufw", "allow", port)
-    run("systemctl", "enable", "--now", "caddy")
-    run("systemctl", "reload", "caddy")
+    configure_https(config)
     verify()
 
 
@@ -235,6 +285,11 @@ def main(args):
     if os.getuid() == 0:
         if args[:1] == ["install"]:
             return install()
+        if args == ["https"]:
+            configure_https(CONFIG, existing=True)
+            if Path(__file__).resolve() != Path(CLI):
+                run("install", "-m", "0755", Path(__file__).resolve(), CLI)
+            return verify()
         if args == ["key"]:
             return add_key()
         if args == ["verify"]:
