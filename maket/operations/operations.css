@@ -1,0 +1,67 @@
+#app>header>.row {gap:7px;min-width:0}
+#app>header>.row>.switch {min-width:0;max-width:none;flex:0 1 auto}
+#app>header .account-shortcut {flex:none;width:44px;height:44px}
+#app main .summary+.panel,
+#app main .heading+.dialogtext+.panel,
+#app main>.panel+.panel {margin-top:8px}
+#app main .flows .flow small {white-space:normal;line-height:1.28}
+nav [data-act="go:factory"] span {color:var(--sky)}
+@media(max-width:365px) {
+ #app>header>.row>.switch {padding-inline:7px}
+ #app>header>.row {gap:5px}
+ #app>header {gap:5px}
+}
+
+/* Broad colour transitions keep the three workspaces distinct. */
+:root[data-tone][data-mp="ozon"] {
+ --review-page:linear-gradient(155deg,#234b78,#1e3657 42%,#11243f 83%);
+}
+:root[data-tone][data-mp="wb"] {
+ --review-page:linear-gradient(155deg,#482752,#35223f 45%,#22172d 86%);
+}
+:root[data-tone]:is([data-mp="hub"],[data-mp="entry"]) {
+ --review-page:linear-gradient(155deg,#294b35,#1b3526 45%,#12251a 86%);
+}
+:root[data-tone] :is(.switch,.hub-pill,.cta:not(.light),nav [aria-current]) {
+ box-shadow:inset 0 0 0 1px #ffffff30;
+}
+:root[data-tone] .tools svg {filter:none}
+:root[data-tone][data-mp] #app .landscape.inside::before {
+ aspect-ratio:2.1 / 1;
+ background-size:cover;
+}
+:root[data-tone][data-mp] #app .landscape .stats {
+ position:absolute;inset:auto 9px 9px;border-radius:12px;
+ background:#081424b8;backdrop-filter:blur(4px);
+}
+:root[data-tone][data-mp] #app .landscape .stats b {font-size:clamp(14px,4vw,18px)}
+:root[data-tone][data-mp] #app .landscape .headline {background:#081424b8}
+#app nav [data-act="go:factory"] svg {transform:scaleX(-1)}
+nav [data-act="go:jobs"] span {color:var(--sky)}
+nav [aria-current] span {color:inherit}
+
+.dashboard-links {
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
+ margin-bottom:9px;
+}
+:root[data-tone][data-mp] .dashboard-card {
+ display:grid;grid-template-columns:1fr auto;align-content:start;align-items:start;
+ gap:8px;padding:12px;min-width:0;text-align:left;
+}
+.dashboard-card .tile {grid-column:1;grid-row:1;width:36px;height:36px}
+.dashboard-card>svg {grid-column:2;grid-row:1;align-self:center;color:var(--sub)}
+.dashboard-card>span:not(.tile) {grid-column:1/-1;min-width:0}
+.dashboard-card small {font-size:12px;line-height:1.35}
+.dashboard-card b {display:block;font-size:clamp(16px,4.7vw,22px);line-height:1.1;margin:4px 0}
+.dashboard-card[data-act="go:money"] b {white-space:nowrap}
+
+.fbo-photo {
+ position:relative;display:grid;align-items:end;overflow:hidden;
+ aspect-ratio:1222/423;margin:0 0 12px;border-radius:15px;
+ background:url(../photo-review/fbo-delivery.webp) center / cover no-repeat;
+}
+.fbo-photo figcaption {
+ padding:18px 12px 9px;
+ color:#fff;font-size:13px;font-weight:650;
+ background:linear-gradient(transparent,#071320d9);
+}

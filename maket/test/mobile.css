@@ -1,0 +1,50 @@
+:root {
+  --top:env(safe-area-inset-top,0px);
+  --bottom:env(safe-area-inset-bottom,0px);
+  --left:env(safe-area-inset-left,0px);
+  --right:env(safe-area-inset-right,0px);
+  scroll-padding-block:calc(90px + var(--top)) calc(96px + var(--bottom));
+  -webkit-text-size-adjust:100%;
+  text-size-adjust:100%;
+}
+/* The main header and nav already handle top and bottom in palette.css. */
+#app,.tour{padding-inline:var(--left) var(--right)}
+#app nav{left:var(--left);right:var(--right)}
+#app .front-main,#app .cover{padding-bottom:calc(24px + var(--bottom))}
+#app header button,#app .chat .circle{min-height:44px}
+#app header .circle{min-width:44px}
+.chat header{flex:none;padding-top:var(--top);height:calc(68px + var(--top))}
+.tour{top:var(--top)}
+.tour .tour-content{min-height:min(calc(100dvh - var(--top)),870px)}
+dialog{
+  max-width:calc(100% - var(--left) - var(--right));
+}
+body :is(input,textarea,select):not([type=checkbox]){font-size:16px}
+#toast,#update{bottom:calc(84px + var(--bottom))}
+#update{
+  position:fixed;z-index:101;left:50%;transform:translateX(-50%);
+  background:#91ffdd;color:#04251d;border-radius:20px;box-shadow:0 3px 20px #0005;
+  min-height:46px;padding:8px 18px;font-size:14px;font-weight:650;white-space:nowrap;
+}
+@media (max-height:480px) and (orientation:landscape){
+  #app>header,#app>.cover>header{height:calc(60px + var(--top))}
+  #app nav button{min-height:46px}
+}
+@media (min-width:640px) and (max-height:480px) and (orientation:landscape){
+  #app>main:has(>.landscape.inside){
+    display:grid;grid-template-columns:52% 1fr;column-gap:16px;padding-top:10px;
+  }
+  main:has(>.landscape.inside)>*{grid-column:1/-1;min-width:0}
+  main:has(>.landscape.inside)>.heading{margin:0 0 8px}
+  main:has(>.landscape.inside)>.heading h1{font-size:21px}
+  #app main>.landscape.inside{
+    grid-column:1;padding-top:calc(55.56% + 40px);
+  }
+  #app main>.landscape.inside+.tools{
+    grid-column:2;grid-template-columns:repeat(2,minmax(0,1fr));margin:0;
+  }
+  .tools button{display:grid;align-content:center}
+  .landscape.inside .glass{padding:6px 9px}
+  .landscape.inside .glass small{font-size:11px}
+  .landscape.inside .glass b{font-size:17px}
+}

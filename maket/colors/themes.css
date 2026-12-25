@@ -1,0 +1,155 @@
+/* Palette overrides apply only when the page selects a tone. */
+:root[data-comparison]{scrollbar-width:none}
+:root[data-comparison] ::-webkit-scrollbar{display:none}
+:root[data-tone][data-mp]{
+ --ink:#f8fbff;--highlight:#e6f4ff;--sub:#bfd1e7;--line:#ffffff22;
+ --mint:#5ee8b7;--sky:#72caff;--honey:#ffca64;--iris:#c2a0ff;
+ --light:#94caff;--brand:#1675ff;--beam:#3cbfff;
+ --stroke:#ffffff17;--raise:0 6px 20px #0001;
+ --mast:var(--recess);--bar:var(--mast);--canvas:var(--paper);
+ --tile:var(--icons);--panel:var(--surface);
+}
+:root[data-tone][data-mp=wb]{
+ --light:#feb7ff;--brand:#c824cd;--beam:#ff77ec;--sub:#e0cbe8;--highlight:#faeaff;
+}
+:root[data-tone]:is([data-mp=hub],[data-mp=entry]){
+ --light:#86ffcf;--brand:#02c98f;--beam:#30e5cd;--sub:#bfdfd4;--highlight:#e0fff3;
+}
+:root[data-tone][data-mp] body,:root[data-tone] .tour{
+ background:var(--canvas);background-color:var(--paper);min-height:100dvh
+}
+:root[data-tone] #app>header,:root[data-tone] #app>.cover>header{
+ background:var(--bar);border-bottom-color:var(--line);box-shadow:0 4px 20px #0001
+}
+:root[data-tone] .tools svg{background:var(--tile)}
+:root[data-tone] :is(.panel,.box,.summary,.field){background:var(--panel)}
+:root[data-tone] nav{background:var(--bar)}
+:root[data-tone] .stock-qty .critical{color:#ff979a}
+:root[data-tone] .flow[aria-pressed=true]{
+ background:color-mix(in srgb,var(--surface) 89%,var(--flow));
+ border-color:color-mix(in srgb,var(--flow) 68%,transparent)
+}
+/* 1 · Neon. Restore the earlier navy / plum / deep green base, with localized light. */
+:root:is([data-tone="1"],[data-tone="6"],[data-tone="7"],[data-tone="8"])[data-mp]{
+ --paper:#070e21;--recess:#091630;--surface:#112447;--tint:#1b3866;--icons:#162f58;
+ --line:#264679;--stroke:#538eff38;--glow:#113673;
+ --mint:#4dffbf;--honey:#ffcb54;--sky:#68cdff;--iris:#cf95ff;
+ --canvas:radial-gradient(ellipse 96% 400px at 100% 0%,var(--glow),transparent 90%),var(--paper);
+ --tile:linear-gradient(145deg,var(--tint),var(--surface));
+ --bar:linear-gradient(112deg,var(--paper),var(--recess) 68%,color-mix(in srgb,var(--brand) 22%,var(--recess)));
+}
+:root:is([data-tone="1"],[data-tone="6"],[data-tone="7"],[data-tone="8"])[data-mp=wb]{
+ --paper:#190b26;--recess:#260f36;--surface:#341844;--tint:#532769;
+ --line:#5a246f;--stroke:#eb74ff3b;--glow:#671463
+}
+:root:is([data-tone="1"],[data-tone="6"],[data-tone="7"],[data-tone="8"]):is([data-mp=hub],[data-mp=entry]){
+ --paper:#041a18;--recess:#042420;--surface:#0b3530;--tint:#125548;
+ --line:#145449;--stroke:#48f2b236;--glow:#005846
+}
+:root:is([data-tone="1"],[data-tone="6"],[data-tone="7"],[data-tone="8"]) .tools svg{
+ color:var(--code);filter:drop-shadow(0 3px 9px color-mix(in srgb,var(--code) 11%,transparent));
+ box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--code) 30%,transparent),inset 0 0 16px color-mix(in srgb,var(--code) 9%,transparent)
+}
+:root:is([data-tone="1"],[data-tone="6"],[data-tone="7"],[data-tone="8"]) :is(.switch,.hub-pill,.cta:not(.light)){
+ box-shadow:0 0 24px color-mix(in srgb,var(--brand) 38%,transparent),inset 0 0 0 1px #ffffff42
+}
+:root:is([data-tone="1"],[data-tone="6"],[data-tone="7"],[data-tone="8"]) :is(.landscape.inside,.hub .landscape)::after{
+ content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;
+ background:radial-gradient(ellipse 40% 42% at 101% -4%,var(--beam),transparent 78%);
+ box-shadow:inset -2px 2px var(--beam);
+ mask-image:radial-gradient(ellipse 58% 64% at 100% 0%,#000,transparent)
+}
+:root:is([data-tone="1"],[data-tone="6"],[data-tone="7"],[data-tone="8"]) nav [aria-current]{
+ box-shadow:inset 0 0 0 1px #ffffff42,0 1px 17px #01ca963d
+}
+:root:is([data-tone="1"],[data-tone="6"],[data-tone="7"],[data-tone="8"])[data-mp=wb] nav [aria-current]{box-shadow:0 1px 17px #f51ef55c,inset 0 0 0 1px #ffffff42}
+/* Ozon keeps the blue glow with two brighter base colours. */
+:root:is([data-tone="6"],[data-tone="8"])[data-mp="ozon"]{
+ --paper:#10264d;--recess:#102a52;--surface:#183764;--tint:#254a7b;--icons:#1b3d6c;
+ --line:#355784;--glow:#215297
+}
+:root[data-tone="7"][data-mp="ozon"]{
+ --paper:#18386b;--recess:#14325e;--surface:#21467c;--tint:#2d548a;--icons:#254b82;
+ --line:#3e6599;--glow:#2b5fad
+}
+/* A leaf-green variant for the warehouse and sign-in screens. */
+:root[data-tone="8"]:is([data-mp="hub"],[data-mp="entry"]){
+ --paper:#102519;--recess:#122d1b;--surface:#1a3b24;--tint:#285331;--icons:#21462b;
+ --line:#375e3e;--stroke:#78d58636;--glow:#21562c;
+ --light:#abefaf;--sub:#c0dcc1;--highlight:#ecfae9;--brand:#39b953;--beam:#58ce65;
+ --primary:linear-gradient(115deg,#207839,#176333);
+}
+:root[data-tone="8"][data-mp="entry"] .cover .cta.trial-btn{
+ background:var(--surface);border-color:var(--line);color:var(--highlight);
+}
+/* 2 · Flat, saturated fields with a distinct bright mast. */
+:root[data-tone="2"][data-mp]{
+ --paper:#113584;--recess:#061d51;--surface:#0a2866;--tint:#204ca4;
+ --icons:#092561;--light:#beedff;--sub:#cbdfff;--line:#ffffff25;--stroke:transparent;--raise:none;
+ --ozon:#035eff;--wb:#b40ba8;--selected:#007154
+}
+:root[data-tone="2"][data-mp=wb]{
+ --paper:#682279;--recess:#360d4b;--surface:#48155d;--tint:#812399;
+ --icons:#401252;--light:#ffd0fc;--sub:#efd3ff;--selected:var(--wb)
+}
+:root[data-tone="2"]:is([data-mp=hub],[data-mp=entry]){
+ --paper:#00624e;--recess:#00342d;--surface:#004638;--tint:#08755f;
+ --icons:#003e36;--light:#a0ffe0;--sub:#c4f6df;--primary:#008568
+}
+:root[data-tone="2"] #app>header,:root[data-tone="2"] nav,:root[data-tone="2"] .tools svg{box-shadow:none}
+:root[data-tone="2"] .flow[aria-pressed=true]{background:#ffd878;border-color:transparent}
+:root[data-tone="2"] .flow.fbo[aria-pressed=true]{background:#91d8ff}
+:root[data-tone="2"] .flow[aria-pressed=true] :is(span,svg,b,small){color:#152544}
+:root[data-tone="2"] .flow[aria-pressed=true] b{background:#ffffff66}
+/* 3 · Cool, sweeping colour gradients. No image effects. */
+:root[data-tone="3"][data-mp]{
+ --paper:#101641;--recess:#111744;--surface:#192b57;--tint:#26477a;
+ --light:#a4f3ff;--sub:#d5e5ff;--stroke:#c6ffff30;
+ --north:#006b87;--mid:#194097;--edge:#453487;
+ --canvas:radial-gradient(ellipse 105% 66% at -10% 12%,var(--north),transparent 88%),
+ radial-gradient(ellipse 88% 55% at 103% 64%,var(--edge),transparent 95%),
+ linear-gradient(168deg,var(--mid),var(--paper) 85%);
+ --bar:linear-gradient(110deg,color-mix(in srgb,var(--north) 45%,var(--paper)),var(--recess));
+ --panel:linear-gradient(120deg,#ffffff17,#ffffff09),color-mix(in srgb,var(--surface) 72%,transparent);
+ --tile:linear-gradient(145deg,#ffffff27,#ffffff0b);
+}
+:root[data-tone="3"][data-mp=wb]{
+ --paper:#280e3b;--recess:#2b1349;--surface:#412151;--tint:#693575;
+ --north:#922c72;--mid:#48258a;--edge:#762867;--light:#ffd0f6;--sub:#f1ddff
+}
+:root[data-tone="3"]:is([data-mp=hub],[data-mp=entry]){
+ --paper:#06252b;--recess:#083236;--surface:#0e4246;--tint:#1c5d5a;
+ --north:#067264;--mid:#105671;--edge:#05634e;--light:#baffef;--sub:#caffef
+}
+:root[data-tone="3"] .tools svg{box-shadow:inset 0 0 0 1px #ffffff29,0 4px 20px #041f5b25}
+:root[data-tone="3"] .flow:not([aria-pressed=true]){background:#0b092537}
+:root[data-tone="3"] .flow[aria-pressed=true]{background:linear-gradient(115deg,#100d244f,#fff1)}
+/* 4 · Ink black, coloured pictograms and thin outlines. */
+:root[data-tone="4"][data-mp]{
+ --paper:#08080b;--surface:#16151d;--recess:#0d0d12;--tint:#26242f;
+ --icons:#131317;--line:#ffffff24;--stroke:#ffffff20;--sub:#d6d3de;--raise:none;
+ --bar:linear-gradient(to right,#0e0e13 20%,color-mix(in srgb,var(--brand) 16%,#0e0e13))
+}
+:root[data-tone="4"] .tools svg{
+ background:color-mix(in srgb,var(--code) 8%,var(--paper));
+ box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--code) 28%,transparent)
+}
+:root[data-tone="4"] .flow[aria-pressed=true]{background:var(--surface);border-color:var(--flow)}
+:root[data-tone="4"] nav {background:#0c0b10}
+/* 5 · Warm horizon, deep mulberry and copper. */
+:root[data-tone="5"][data-mp]{
+ --paper:#211128;--surface:#391e36;--recess:#201325;--tint:#553046;
+ --sub:#f4dfdc;--light:#ffcd9c;--highlight:#ffefe2;--ink:#fff7ed;--stroke:#ffb48e33;
+ --dawn:#8f4038;--horizon:#522443;--line:#f6b79330;
+ --canvas:radial-gradient(ellipse 100% 510px at 0% 40%,var(--dawn),transparent 92%),
+ linear-gradient(150deg,var(--horizon),var(--paper) 67%);
+ --tile:linear-gradient(130deg,#ffffff1e,#ffb09509),var(--surface);
+ --panel:linear-gradient(115deg,color-mix(in srgb,var(--dawn) 28%,var(--surface)),var(--surface));
+ --bar:linear-gradient(100deg,var(--recess),color-mix(in srgb,var(--brand) 26%,var(--recess)));
+}
+:root[data-tone="5"][data-mp=wb]{--dawn:#993753;--horizon:#5d1d54;--recess:#290e2c;--surface:#441b40;--tint:#69345b}
+:root[data-tone="5"]:is([data-mp=hub],[data-mp=entry]){
+ --paper:#0e2320;--surface:#1a3b33;--recess:#0b2b27;--tint:#2e5144;
+ --dawn:#805035;--horizon:#165544;--sub:#e7f0e2
+}
+:root[data-tone="5"] .flow[aria-pressed=true]{background:color-mix(in srgb,var(--dawn) 42%,var(--surface))}

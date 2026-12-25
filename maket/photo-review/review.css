@@ -1,0 +1,43 @@
+/* Preview overrides. Existing palette tokens and component styles are preserved. */
+:root[data-warehouse-look="after"][data-mp="hub"],
+:root[data-warehouse-look="after"][data-mp="entry"] {
+ --review-page:linear-gradient(165deg,#172e22 0%,#102218 62%,#12251a);
+}
+:root[data-warehouse-look="after"][data-mp="ozon"] {
+ --review-page:linear-gradient(165deg,#1d3046 0%,#15253a 62%,#17283d);
+}
+:root[data-warehouse-look="after"][data-mp="wb"] {
+ --review-page:linear-gradient(165deg,#34253d 0%,#251c31 62%,#2a2036);
+}
+:root[data-warehouse-look="after"][data-mp] :is(body,.tour) {
+ background:var(--review-page);
+}
+:root[data-warehouse-look="after"][data-mp="entry"] .cover {
+ background:var(--review-page)!important;
+}
+:root[data-warehouse-look="after"][data-mp="hub"] #app .hub .landscape {
+ --review-photo:url(warehouse.webp);
+ --review-ratio:1222 / 423;
+}
+:root[data-warehouse-look="after"]:is([data-mp="ozon"],[data-mp="wb"]) #app .landscape.inside {
+ --review-photo:url(fbs-m025.webp);
+ --review-ratio:2172 / 724;
+}
+:root[data-warehouse-look="after"][data-mp] #app :is(.hub .landscape,.landscape.inside) {
+ padding:0;height:auto;background:var(--recess);aspect-ratio:auto;
+}
+:root[data-warehouse-look="after"][data-mp] #app :is(.hub .landscape,.landscape.inside)::before {
+ content:"";display:block;position:static;width:100%;aspect-ratio:var(--review-ratio);
+ padding:0;transform:none;opacity:1;border-radius:0;box-shadow:none;
+ background:var(--review-photo) center / contain no-repeat;
+}
+:root[data-warehouse-look="after"][data-mp] #app :is(.hub .landscape,.landscape.inside)::after {
+ content:none;
+}
+:root[data-warehouse-look="after"][data-mp] #app .landscape :is(.global,.stats) {
+ position:static;inset:auto;margin:0;border-radius:0;background:var(--recess);backdrop-filter:none;
+}
+:root[data-warehouse-look="after"][data-mp] #app main>.flows:has(.fbo[aria-pressed=true])+.jobs::before {
+ min-height:0;aspect-ratio:1222 / 423;
+ background:linear-gradient(to top,#13202ec2,transparent 36px),url(fbo-delivery.webp) center / contain no-repeat #162331;
+}

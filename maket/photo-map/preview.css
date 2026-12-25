@@ -1,0 +1,36 @@
+:root[data-map-photo="packing"] {
+ --map-photo:url(../media/packing-preview.webp);
+ --map-position:50% 62%;
+}
+:root[data-map-photo="stock"] {
+ --map-photo:url(../../assets/photo-stock.webp);
+ --map-position:50% 55%;
+}
+:root:is([data-map-photo="stock"],[data-map-photo="packing"]) :is(.cover .photo,.hub .landscape,.landscape.inside,.landscape.tour-photo){
+ background:linear-gradient(to top,#132131 0%,transparent 40%),var(--map-photo) var(--map-position) / cover;
+}
+:root:is([data-map-photo="stock"],[data-map-photo="packing"]) :is(.cover .photo,.hub .landscape,.landscape.inside,.landscape.tour-photo)::before {
+ content:none;
+}
+:root[data-map-photo="packing"] #app .landscape.inside,
+:root[data-map-photo="stock"] #app .hub .landscape {
+ padding-top:clamp(152px,47%,265px);
+}
+:root[data-map-photo="summary"] #app .landscape.inside {
+ padding-top:128px;background:var(--surface);
+}
+:root[data-map-photo="summary"] #app .landscape.inside .glass {
+ background:var(--recess);
+}
+:root[data-map-photo="summary"] #app .landscape.inside::before,
+:root[data-map-photo="summary"] #app .landscape.inside::after {
+ content:none;
+}
+:root[data-map-photo="hide"] #app .plain-photo {display:none}
+:root[data-map-photo="destination"] #app main>.flows:has(.fbo[aria-pressed=true])+.jobs::before {
+ display:flex;align-items:flex-end;
+ content:"Приём поставки на складе маркетплейса";
+ min-height:128px;padding:12px;margin:0 0 12px;border-radius:16px;
+ background:linear-gradient(to top,#101a22e6,transparent 83%),url(../../assets/photo-home.webp) 50% 83% / cover;
+ color:#fff;font-size:13px;font-weight:650;
+}
