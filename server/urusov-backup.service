@@ -1,0 +1,17 @@
+[Unit]
+Description=URUSOV encrypted SQLite snapshot
+RequiresMountsFor=/mnt/urusov-backups
+AssertPathIsMountPoint=/mnt/urusov-backups
+
+[Service]
+Type=oneshot
+User=urusov
+WorkingDirectory=/opt/urusov/current
+EnvironmentFile=/etc/urusov/backup.env
+ExecStart=/opt/urusov/venv/bin/python -m server.backup save
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/urusov /mnt/urusov-backups

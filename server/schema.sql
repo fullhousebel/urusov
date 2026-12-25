@@ -1,0 +1,29 @@
+-- One isolated database per warehouse. No client-selectable tenant.
+BEGIN IMMEDIATE;
+CREATE TABLE IF NOT EXISTS users(
+ id TEXT PRIMARY KEY, login TEXT NOT NULL UNIQUE, password TEXT NOT NULL,
+ role TEXT NOT NULL CHECK(role IN ('lead','owner','seller','approve','dispatch')),
+ enabled INTEGER NOT NULL DEFAULT 1, temporary INTEGER NOT NULL DEFAULT 1,
+ expires INTEGER, profile TEXT NOT NULL, shops TEXT NOT NULL, flags TEXT NOT NULL DEFAULT '[]',
+ consent TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS single_lead ON users(role) WHERE role='lead';
+CREATE TABLE IF NOT EXISTS sessions(
+ digest TEXT PRIMARY KEY, uid TEXT NOT NULL REFERENCES users, expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS failures(subject TEXT, stamp INTEGER);
+CREATE INDEX IF NOT EXISTS failure_window ON failures(stamp);
+CREATE TABLE IF NOT EXISTS journal(
+ seq INTEGER PRIMARY KEY, uid TEXT NOT NULL REFERENCES users, stamp INTEGER NOT NULL,
+ action TEXT NOT NULL, target TEXT, details TEXT NOT NULL,
+ nonce TEXT, fingerprint TEXT, UNIQUE(uid,nonce)
+);
+CREATE TABLE IF NOT EXISTS records(
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL, data TEXT NOT NULL CHECK(json_valid(data))
+);
+CREATE INDEX IF NOT EXISTS by_kind ON records(kind);
+CREATE TABLE IF NOT EXISTS photos(
+ id TEXT PRIMARY KEY, batch TEXT NOT NULL REFERENCES records(id), data BLOB NOT NULL
+);
+PRAGMA user_version=1;
+COMMIT;

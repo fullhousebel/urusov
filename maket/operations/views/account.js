@@ -1,86 +1,309 @@
-function shellHeader(){
- const mark='<span class="elbrus-strip"><img src="media/header-reference.webp" alt="УРУСОВ"></span>';
- const top='<div class="brand-bar">'+action('go:hub',mark,'elbrus-link')+round('go:profile','UserRound','Профиль','account-shortcut')+'</div>';
- if(factoryRole())return '<header class="work-head">'+top+'<div class="work-context">'+
-  action('context',safe(demoData.factory.name)+icon('ChevronDown',15),'context-button')+'</div></header>';
- const market=action('switch',mpName(mp)+icon('ChevronDown',14),'context-button market-context');
- const store=manager()?(shopScope===null?'Все магазины':shop(shopScope)):shop(user);
- const storeControl=manager()?action('shops',store+icon('ChevronDown',13),'context-store'):'<span class="context-store">'+store+'</span>';
- return '<header class="work-head">'+top+'<div class="work-context">'+
- action('context',warehouseCaption()+icon('ChevronDown',14),'context-button')+market+storeControl+'</div></header>';
+function entry() {
+  const login = op(
+    'Войти',
+    'login',
+    {},
+    input('login', 'Логин', 'text', '', false, 'autocomplete="username"') +
+      input('password', 'Пароль', 'password', '', false, 'autocomplete="current-password"'),
+    (f) => f,
+  );
+  if (!data)
+    return (
+      '<main>' +
+      title('УРУСОВ') +
+      card(
+        login +
+          '<small>Вход по приглашению руководителя. Если забыл пароль, попроси новый временный пароль.</small>',
+      ) +
+      '</main>'
+    );
+  const p = me().profile,
+    shops = Object.keys(me().shops);
+  return (
+    '<main>' +
+    title('Настройка кабинета') +
+    card(
+      op(
+        'Сохранить и войти',
+        'setup',
+        {},
+        (me().temporary
+          ? input(
+              'password',
+              'Новый пароль · от 12 символов',
+              'password',
+              '',
+              false,
+              'minlength="12" autocomplete="new-password"',
+            )
+          : '') +
+          input('name', 'Имя', 'text', p.name) +
+          input('surname', 'Фамилия', 'text', p.surname) +
+          input('phone', 'Телефон с кодом страны без пробелов', 'tel', p.phone) +
+          shops.map((m) => input(m, 'Магазин · ' + m, 'text', me().shops[m])).join('') +
+          (data.policy[0] ? tick('consent', safe(data.policy[0]), false, true) : ''),
+        (f) => ({
+          password: f.password || '',
+          name: f.name,
+          surname: f.surname,
+          phone: f.phone,
+          consent: f.consent ? data.policy[1] : '',
+          shops: Object.fromEntries(shops.map((m) => [m, f[m]])),
+        }),
+      ) + logout(),
+    ) +
+    '</main>'
+  );
 }
-function switcher(){
- if(factoryRole())return;
- sheet('Площадка',panel(marketAccess().map(m=>action('market:'+m,mpName(m)+(m===mp?icon('Check'):arrow),'item')).join('')));
+function logout() {
+  return btn('Выйти из аккаунта', () => sheet('Завершить сеанс?', op('Выйти', 'logout', {})));
 }
-function showContext(){
- const workspaces=factoryRole()?'':panel(visibleWarehouses().map((w,i)=>row('warehouse:'+i,'Warehouse',safe('Склад '+w.name),w.id===warehouseId?'Открыт сейчас':'Открыть склад')).join(''));
- const roles=demoData.roleGrants[user];
- const contexts=roles.length>1?group('Рабочее место')+panel(roles.map(role=>row('workRole:'+role,'UserRound',roleLabels[role],role===workingRole?'Открыто сейчас':'Переключиться')).join('')):'';
- const create=workingRole==='seller'&&demoData.creationGrants.has(user)?cta('newWarehouse','Создать свой склад','Plus'):'';
- sheet(factoryRole()?'Рабочее место':'Рабочий склад',stack(workspaces+contexts+create));
+function shellHeader() {
+  const mark = '<span class="elbrus-strip"><img src="media/header-reference.webp" alt="УРУСОВ"></span>';
+  const top =
+    '<div class="brand-bar">' +
+    action('go:hub', mark, 'elbrus-link') +
+    round('go:profile', 'UserRound', 'Профиль', 'account-shortcut') +
+    '</div>';
+  const mpControl = market
+    ? action(
+        'go:hub',
+        '<span class="market m' +
+          markets.indexOf(market) +
+          '">' +
+          market +
+          '</span>' +
+          icon('ChevronDown', 14),
+        'context-button market-context',
+      )
+    : '';
+  const store = lead()
+    ? scope
+      ? shop(scope)
+      : 'Все магазины'
+    : safe(me().shops[market] || roles[me().role]);
+  return (
+    '<header class="work-head">' +
+    top +
+    '<div class="work-context">' +
+    action('go:' + (factory() ? 'factory' : 'home'), 'Склад УРУСОВ', 'context-button') +
+    mpControl +
+    action(lead() ? bind(pickShop) : 'go:profile', store + icon('ChevronDown', 13), 'context-store') +
+    '</div></header>'
+  );
 }
-function changeWarehouse(index){
- const target=visibleWarehouses()[index];
- if(!target||factoryRole())return;
- warehouseId=target.id;shopScope=null;financeShop=null;fboStatus='all';go(page==='room'?'chats':page);
+function pickShop() {
+  sheet(
+    'Магазин',
+    [['', 'Все магазины'], ...opts(shops())]
+      .map(([key, l]) =>
+        btn(safe(l), async () => {
+          scope = key;
+          await refresh('home');
+        }),
+      )
+      .join(''),
+  );
 }
-function changeWorkRole(role){
- if(!demoData.roleGrants[user]?.includes(role))return;
- workingRole=role;shopScope=null;financeShop=null;fboStatus='all';
- go(factoryRole()?'factory':'home');
+function hub() {
+  return (
+    title('Выбор площадки') +
+    stack(
+      choices()
+        .map((m) =>
+          btn(m + (me().shops[m] ? ' · ' + safe(me().shops[m]) : ''), async () => {
+            market = m;
+            scope = '';
+            await refresh('home');
+          }),
+        )
+        .join('') + cta('go:home', 'На главную'),
+    )
+  );
 }
-function newWarehouse(){
- if(workingRole!=='seller'||!demoData.creationGrants.has(user))return;
- sheet('Свой склад','<form id="warehouse-new" class="stack"><label>Название склада<input name="name" required maxlength="45"></label><button class="cta">Создать в макете</button></form>');
- el('#warehouse-new').onsubmit=e=>{
-  e.preventDefault();
-  const {name}=fieldValues(e.currentTarget);
-  if(!name||!demoData.creationGrants.has(user)||workingRole!=='seller')return;
-  const w={id:'partner-'+demoData.warehouses.length,name,lead:null,owner:user,members:[user]};
-  demoData.warehouses.push(w);warehouseId=w.id;shopScope=null;go('home');
- };
+const flags = {
+  distribute: 'Распределение своего товара',
+  cost: 'Учёт стоимости товара',
+  demand: 'Динамика спроса',
+};
+function invite() {
+  sheet(
+    'Пригласить',
+    op(
+      'Создать кабинет',
+      'invite',
+      {},
+      input('login', 'Индивидуальный логин') +
+        select('role', 'Роль', Object.entries(roles).slice(1)) +
+        ['name', 'surname', 'phone']
+          .map((k, i) => input(k, ['Имя', 'Фамилия', 'Телефон'][i], 'text', '', true))
+          .join('') +
+        '<small>Селлеру нужна хотя бы одна площадка. Для фабрики оставь обе выключенными.</small>' +
+        markets
+          .map((m) => tick('use' + m, m) + input(m, 'Магазин · можно заполнить при входе', 'text', '', true))
+          .join(''),
+      (f) => ({
+        login: f.login,
+        role: f.role,
+        name: f.name,
+        surname: f.surname,
+        phone: f.phone,
+        shops: Object.fromEntries(markets.filter((m) => f['use' + m]).map((m) => [m, f[m]])),
+      }),
+    ),
+  );
 }
-function showShops(){
- if(!manager())return;
- const rows=visibleShops().map(id=>row('shopScope:'+id,'Store',shop(id)||identity(id),shopScope===id?'Открыт сейчас':'Смотреть данные магазина'));
- sheet('Магазины на '+markets[mp],panel(row('shopScope:all','Boxes','Все магазины','Сводные данные')+rows.join('')));
+function permissions(p) {
+  sheet(
+    safe(display(p)),
+    pair('Логин', safe(p.login)) +
+      pair('Роль', roles[p.role]) +
+      pair('Телефон', safe(p.profile.phone || '—')) +
+      op(
+        'Сохранить права',
+        'access',
+        { target: p.id },
+        tick('enabled', 'Доступ в кабинет', p.enabled) +
+          (['seller', 'owner'].includes(p.role)
+            ? Object.entries(flags)
+                .map(([k, l]) => tick(k, l, p.flags.includes(k)))
+                .join('')
+            : ''),
+        (f) => ({ enabled: !!f.enabled, flags: Object.keys(flags).filter((k) => f[k]) }),
+      ) +
+      (p.enabled
+        ? details(
+            'Завершить сеансы и сбросить пароль',
+            op('Выдать новый временный пароль', 'reset', { target: p.id }),
+          )
+        : ''),
+  );
 }
-function chooseShop(value){
- if(!manager())return;
- const id=Number(value);
- if(value!=='all'&&!visibleShops().includes(id))return;
- shopScope=value==='all'?null:id;financeShop=null;go(page);
+function directory() {
+  const rows = data.people
+    .map((p) => {
+      const label = safe(display(p)) + ' · ' + roles[p.role];
+      const detail =
+        safe(Object.values(p.shops).join(' · ')) +
+        (p.enabled === 0 ? ' · доступ закрыт' : p.temporary ? ' · приглашён' : '');
+      if (lead() && p.id !== me().id)
+        return row(
+          bind(() => permissions(p)),
+          'UserRound',
+          label,
+          detail,
+        );
+      if (data.colleagues.includes(p.id))
+        return row(
+          bind(async () => {
+            const r = await api('colleague/' + p.id);
+            sheet(
+              'Только просмотр · ' + safe(display(p)),
+              list(r, (x) =>
+                card(
+                  itemName(x) +
+                    ['free', 'listed', 'ordered', 'held', 'active']
+                      .map((k, i) =>
+                        x[k] === undefined
+                          ? ''
+                          : pair(['Свободно', 'В продаже', 'Заказано', 'Отложено', 'В заявках'][i], x[k]),
+                      )
+                      .join(''),
+                ),
+              ) + cta('close', 'Вернуться к себе'),
+            );
+          }),
+          'Eye',
+          label,
+          detail + ' · Посмотреть',
+        );
+      return '<div class="live">' + label + '<small>' + detail + '</small></div>';
+    })
+    .join('');
+  return (
+    title('Люди') +
+    stack(
+      (lead() ? btn('Пригласить', invite) : '') +
+        panel(rows) +
+        (lead()
+          ? card(
+              details(
+                'Журнал доступа',
+                list(
+                  data.journal,
+                  (j) =>
+                    '<small>' +
+                    dateTime(j.stamp) +
+                    ' · ' +
+                    nameOf(j.uid) +
+                    ' · ' +
+                    safe(j.action) +
+                    ' · ' +
+                    nameOf(j.target) +
+                    '<br>' +
+                    safe(j.details) +
+                    '</small>',
+                ),
+              ),
+            )
+          : ''),
+    )
+  );
 }
-function hubScreen(){
- return title('О складе')+'<div class="work-photo warehouse-photo" role="img" aria-label="Общий вид склада УРУСОВ"></div>'+
- '<div class="summary">'+pair('Открыт склад',warehouseCaption())+pair('Свободный остаток',pairCount(stockPairs()))+'</div>';
+function sharing(kind) {
+  const g = data.grants.find((x) => x.scope === kind) || { viewers: [] };
+  const others = data.people.filter((p) => p.id !== me().id && ['seller', 'owner'].includes(p.role));
+  return details(
+    kind === 'free' ? 'Показать свободный запас' : 'Показать занятый товар',
+    op(
+      'Сохранить просмотр',
+      'share',
+      { kind },
+      tick('everyone', 'Всем коллегам', g.everyone) +
+        others.map((p) => tick(p.id, safe(display(p)), g.viewers.includes(p.id))).join(''),
+      (f) => ({ everyone: !!f.everyone, viewers: others.filter((p) => f[p.id]).map((p) => p.id) }),
+    ),
+  );
 }
-function operationsProfile(){
- const titleBlock=back('Профиль',profileBack==='profile'?'home':profileBack);
- const badge=user===1?' · Амбассадор':'';
- const roles=demoData.roleGrants[user];
- return titleBlock+'<div class="box profile-id">'+avatar(user)+'<div><b>'+identity(user)+'</b><small>'+roleLabels[workingRole]+badge+'</small></div></div>'+
- '<form class="stack" id="personal">'+personFields(user)+storeFields(user)+
- '<button class="cta">'+icon('Check',18)+'Сохранить</button></form>'+
- (roles.length>1?panel(row('context','Users','Рабочее место',roleLabels[workingRole])):'')+
- (demoData.creationGrants.has(user)?panel(row('context','Warehouse','Доступ к своим складам','Создание и переключение')):'')+
- panel(row('demoRoles','UserRound','Сменить роль','Демонстрационные кабинеты')+
- row('signout','LogOut','Выйти из аккаунта','Вернуться к входу'));
-}
-function demoRoles(){
- sheet('Демонстрационные кабинеты',panel([0,1,2,3,8,4].map(id=>row('demoVisit:'+id,'UserRound',identity(id),
-  demoData.roleGrants[id].map(role=>roleLabels[role]).join(' · '))).join('')));
-}
-function directory(){
- const rows=visibleShops().map(id=>row('storeDetail:'+id,'Store',shop(id)||identity(id),identity(id)+(id===1?' · Амбассадор':' · Селлер')));
- return title('Пользователи')+group('Магазины')+panel(rows.join('')||'<p class="box">Доступных магазинов нет.</p>');
-}
-function storeDetail(id){
- if(!manager()||!visibleShops().includes(id))return;
- const rights=cta('grantWarehouse:'+id,demoData.creationGrants.has(id)?'Отозвать создание своих складов':'Разрешить создавать свой склад','Warehouse','light');
- sheet(shop(id)||identity(id),stack('<p class="dialogtext">'+identity(id)+(id===1?' · Амбассадор':' · Селлер')+'</p>'+
- panel(row('storeRoute:'+id+'~stock','Boxes','Остатки','Данные этого магазина')+
- row('storeRoute:'+id+'~report','ClipboardList','Отгрузки ФБС','Фактические передачи')+
- row('storeRoute:'+id+'~money','Wallet','Расчёты','Услуги склада'))+rights));
+function profile() {
+  return (
+    title('Профиль') +
+    stack(
+      card(
+        pair('Имя', safe(display(me()))) +
+          pair('Права', roles[me().role]) +
+          pair('Телефон', safe(me().profile.phone)),
+      ) +
+        (!factory()
+          ? panel(row('go:users', 'Users', 'Люди', 'Коллеги и магазины')) +
+            cta('go:hub', 'К выбору площадки') +
+            (!lead() ? card(sharing('stock') + sharing('free')) : '')
+          : '') +
+        card(
+          details(
+            'Обращения',
+            list(
+              data.feedback,
+              (m) => '<p>' + nameOf(m.author) + ' · ' + dateTime(m.at) + '<br>' + safe(m.body) + '</p>',
+            ) +
+              op(
+                'Отправить',
+                'feedback',
+                {},
+                (lead()
+                  ? select(
+                      'target',
+                      'Ответить',
+                      opts(data.people.filter((p) => p.id !== me().id && p.enabled)),
+                    )
+                  : '') + input('body', 'Сообщение'),
+                (f) => f,
+              ),
+          ),
+        ) +
+        (factory() ? cta('go:factory', 'Приём') : '') +
+        logout() +
+        details('Сеансы', op('Выйти на всех устройствах', 'revoke_sessions', {})),
+    )
+  );
 }

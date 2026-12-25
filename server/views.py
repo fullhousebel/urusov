@@ -1,0 +1,300 @@
+"""Server projections. Reports and downloads use the same permission checks as screens."""
+
+from collections import defaultdict
+
+from .accounts import policy, room_allowed, setup_needed, shared
+from .core import (
+    FACTORY,
+    MARKETS,
+    TRADERS,
+    Id,
+    Text,
+    Work,
+    action,
+    check,
+    day,
+    require,
+    when,
+)
+from .finance import statements
+from .stock import balance, intake_allowed, item
+
+
+@action
+def size_group(w: Work, position: Id, name: Text | None):
+    p = w.get("position", position)
+    require(w.trader and w.me == p["owner"])
+    for g in w.of("group").values():
+        if g["owner"] == w.me and item(g) == item(p):
+            g["name"] = name
+            return g["id"]
+    return w.new("group", owner=w.me, name=name, **item(p))
+
+
+def catalogue(w):
+    for p in w.people.values():
+        if w.lead:
+            yield {k: v for k, v in p.items() if k != "consent"}
+        elif p["enabled"] and not p["temporary"]:
+            yield dict(
+                id=p["id"],
+                role=p["role"],
+                name=p["profile"].get("name", ""),
+                surname=p["profile"].get("surname", ""),
+                shops=p["shops"],
+            )
+
+
+def positions(w):
+    for p in w.of("position").values():
+        if w.lead or w.me == p["holder"]:
+            buckets = balance(w, p)
+            alloc = [a for a in w.of("allocation").values() if a["position"] == p["id"]]
+            yield dict(
+                **p,
+                **buckets,
+                allocations=[
+                    dict(
+                        a,
+                        status=a.get("status", "unknown")
+                        if w.now - a.get("checked", 0) < 900
+                        else "unknown",
+                        mismatch="reported" in a and a["reported"] != a["listed"],
+                    )
+                    for a in alloc
+                ],
+            )
+
+
+def colleague(w, key):
+    require(w.trader and key != w.me)
+    w.member(key, TRADERS)
+    stock = shared(w, key, "stock")
+    free = shared(w, key, "free")
+    require(stock or free)
+    rows = []
+    for p in w.of("position").values():
+        if p["holder"] != key:
+            continue
+        b = balance(w, p)
+        data = item(p)
+        if stock and any(b[k] for k in ("listed", "ordered", "held", "active")):
+            data.update({k: b[k] for k in ("listed", "ordered", "held", "active")})
+        if free and b["free"]:
+            data["free"] = b["free"]
+        if len(data) > 3:
+            rows.append(data)
+    return rows
+
+
+def transfers(w):
+    for t in w.of("transfer").values():
+        if not (w.lead or w.me in (t["owner"], t["recipient"])) or w.me in t["hidden"]:
+            continue
+        row = {k: v for k, v in t.items() if k not in ("hidden", "cost", "source")}
+        if t["owner"] == w.me and w.feature("cost"):
+            row["cost"] = t.get("cost")
+        if t["state"] == "accepted":
+            row["remaining"] = w.get("position", t["position"])["physical"]
+            row["back"] = sum(
+                r["amounts"].get(t["position"], 0) for r in w.of("back").values()
+            )
+        yield row
+
+
+def owner_report(w):
+    groups = {
+        (g["owner"], g["sku"], g["model"], g["size"]): g["name"]
+        for g in w.of("group").values()
+    }
+    for p in w.of("position").values():
+        if not (w.lead or p["owner"] == w.me):
+            continue
+        key = p["id"]
+        events = []
+        for j in w.of("job").values():
+            if j["state"] != "sent":
+                continue
+            for line in j["lines"]:
+                if line["position"] == key:
+                    events.append(
+                        dict(
+                            market=j["market"],
+                            mode=j["mode"],
+                            at=j["sent"],
+                            qty=line["qty"],
+                            returned=line["returned"],
+                            ref=j["ref"],
+                        )
+                    )
+        fbs = sum(e["qty"] for e in events if e["mode"] == "fbs")
+        returns = sum(e["returned"] for e in events if e["mode"] == "fbs")
+        t = w.of("transfer").get(p.get("transfer"), {})
+        yield dict(
+            position=key,
+            lot=p["lot"],
+            owner=p["owner"],
+            holder=p["holder"],
+            **item(p),
+            at=p["at"],
+            issued=t.get("taken", 0),
+            market=t.get("market"),
+            back=sum(r["amounts"].get(key, 0) for r in w.of("back").values()),
+            remaining=p["physical"],
+            events=events,
+            fbs=fbs,
+            returns=returns,
+            net=fbs - returns,
+            fbo=sum(e["qty"] for e in events if e["mode"] == "fbo"),
+            group=groups.get((p["owner"], p["sku"], p["model"], p["size"])),
+        )
+
+
+def demand(w, start, end, market):
+    require(w.feature("demand"))
+    check(market in ("", *MARKETS) and day(start) <= day(end))
+
+    def inside(ts):
+        return ts and start <= str(when(ts).date()) <= end
+
+    rows = defaultdict(lambda: dict(orders=0, cancelled=0, returns=0, physical=0))
+
+    def row(p):
+        return rows[p["model"], p["sku"], p["size"]]
+
+    for p in w.of("position").values():
+        if p["owner"] == w.me:
+            row(p)["physical"] += p["physical"]
+    for j in w.of("job").values():
+        if j["mode"] != "fbs" or market and j["market"] != market:
+            continue
+        for line in j["lines"]:
+            if line["owner"] != w.me:
+                continue
+            if inside(j["at"]):
+                row(line)["orders"] += line["qty"]
+            if inside(j.get("cancelled") or j.get("lateCancel")):
+                row(line)["cancelled"] += line["qty"]
+    for r in w.of("return").values():
+        if (
+            r["mode"] == "fbs"
+            and r["owner"] == w.me
+            and inside(r["at"])
+            and (not market or r["market"] == market)
+        ):
+            row(r)["returns"] += r["qty"]
+    totals = defaultdict(int)
+    for (model, sku, size), r in rows.items():
+        totals[model] += r["orders"]
+    total = sum(totals.values())
+    return dict(
+        total=total,
+        models=[
+            dict(
+                model=m,
+                orders=n,
+                share=round(n * 100 / (total or 1), 2),
+                sizes=[
+                    dict(
+                        sku=sku,
+                        size=size,
+                        **r,
+                        share=round(r["orders"] * 100 / (n or 1), 2),
+                    )
+                    for (model, sku, size), r in rows.items()
+                    if model == m
+                ],
+            )
+            for m, n in totals.items()
+        ],
+    )
+
+
+def picking(jobs):
+    rows = defaultdict(list)
+    for j in jobs:
+        if j["mode"] == "fbs" and j["state"] in ("ordered", "packing"):
+            for line in j["lines"]:
+                rows[j["market"], line["sku"], line["model"], line["size"]].append(
+                    dict(ref=j["ref"], shop=j["shop"], qty=line["qty"], lot=line["lot"])
+                )
+    return [
+        dict(
+            market=m,
+            sku=s,
+            model=model,
+            size=size,
+            orders=v,
+            qty=sum(t["qty"] for t in v),
+        )
+        for (m, s, model, size), v in rows.items()
+    ]
+
+
+def snapshot(w):
+    data = dict(
+        me=w.u, now=w.now, today=str(when(w.now).date()), setup=bool(setup_needed(w))
+    )
+    if data["setup"]:
+        data.update(policy=policy())
+        return data
+    data.update(
+        batches=[b for b in w.of("batch").values() if intake_allowed(w, b)],
+        feedback=[
+            f for f in w.of("feedback").values() if w.lead or w.me == f["target"]
+        ],
+    )
+    if w.role in FACTORY:
+        return data
+    jobs = [j for j in w.of("job").values() if w.lead or j["shop"] == w.me]
+    payments = [p for p in w.of("payment").values() if w.lead or p["shop"] == w.me]
+    rooms = [r for r in w.of("room").values() if room_allowed(w, r)]
+    channels = set(MARKETS if w.lead else w.u["shops"]) | {r["id"] for r in rooms}
+    data.update(
+        people=list(catalogue(w)),
+        positions=list(positions(w)),
+        transfers=list(transfers(w)),
+        jobs=jobs,
+        payments=payments,
+        statements=statements(w, jobs, payments),
+        owners=list(owner_report(w)),
+        returns=[
+            r
+            for r in w.of("return").values()
+            if w.lead or w.me in (r["owner"], r["shop"])
+        ],
+        backs=[
+            b
+            for b in w.of("back").values()
+            if w.lead or w.me in (b["holder"], b["owner"])
+        ],
+        grants=[g for g in w.of("grant").values() if g["owner"] == w.me],
+        colleagues=[
+            k
+            for k in w.people
+            if k != w.me and (shared(w, k, "stock") or shared(w, k, "free"))
+        ],
+        rooms=rooms,
+        messages=[m for m in w.of("message").values() if m["channel"] in channels],
+        users=sum(1 for p in w.people.values() if p["enabled"] and not p["temporary"]),
+        shipped=sum(
+            line["qty"]
+            for j in w.of("job").values()
+            if j["state"] == "sent"
+            for line in j["lines"]
+        ),
+    )
+    if w.lead:
+        data.update(
+            rates=[r for r in w.of("rate").values() if r["active"]],
+            discounts=list(w.of("discount").values()),
+            calculations=list(w.of("calculation").values()),
+            picking=picking(jobs),
+            journal=[
+                dict(r)
+                for r in w.db.execute(
+                    "SELECT uid,stamp,action,target,details FROM journal WHERE action IN ('invite','access','share','reset','revoke_sessions') ORDER BY seq DESC LIMIT 200"
+                )
+            ],
+        )
+    return data

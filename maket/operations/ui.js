@@ -1,188 +1,237 @@
-let shutdownTour;
-function openTrial(){shutdownTour=startTour(()=>{},()=>go('device'))}
-icons.Menu='<svg width="SIZE" height="SIZE" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>';
-people[0].title='Руководитель фулфилмента';
-people[1].title='Селлер';
-people[1].shop='OTIK team';
-people[4].title='Координатор отгрузок';
-people.push({name:'Армен',shop:'Фабрика Кисловодск',title:'Представитель фабрики',tone:'peach'});
-demoItem.sku='м023';
-const rooms=[
- {name:'Ozon',mp:0,main:true,posts:[[1,'До скольки сегодня можно сдать заказы ФБС?','10:24'],[0,'До 16:00. Машина выезжает в 16:30.','10:32']]},
- {name:'Wildberries',mp:1,main:true,posts:[[3,'У кого есть окно в Краснодар?','09:45'],[1,'У меня есть место на завтра.','09:53']]},
- {name:'Вывоз из Кисловодска',mp:0,members:[1,2],posts:[[1,'Влад, сколько коробов у тебя готово?','10:46'],[2,'Шесть коробов. Всё промаркировано.','10:49']]},
- {name:'Упаковка и маркировка',mp:0,posts:[[5,'Какие пакеты берёте для 47 размера?','09:12']]},
- {name:'Поставка в Краснодар',mp:1,members:[1,3],posts:[[3,'Подтвердили окно на пятницу.','10:15']]},
- {name:'Приёмка на складе',mp:1,posts:[[6,'Завтра еду на склад, кто со мной?','09:12']]}
-];
-const accessible=r=>warehouseId==='kchr'&&!factoryRole()&&r?.mp===mp&&(!r.members||manager()||r.members.includes(user));
-const writable=r=>accessible(r)&&(!r.members||!manager());
-const mpName=m=>'<span class="market m'+m+'">'+(m?markets[m]:"OZON")+'</span>';
-const navs=[['home','House','Главная'],['factory','Truck','Приём'],['stock','Boxes','Остатки'],['jobs','Warehouse','ФБО'],['chats','MessagesSquare','Чаты']];
-function nav(){
- if(factoryRole())return '';
- const active={requests:'stock',returns:'stock',orders:'home',money:moneyBack,report:reportBack}[page]||page;
- const links=navs.map(([key,symbol,label])=>{
-  const selected=key===active?' class="active" aria-current="page"':'';
-  return `<button type="button" data-act="go:${key}"${selected}><span aria-hidden="true">${icon(symbol,22)}</span>${label}</button>`;
- });
- return '<nav aria-label="Основные разделы">'+links.join('')+'</nav>';
-}
-const title=(t,sub='')=>'<div class="heading">'+(sub?'<small>'+sub+'</small>':'')+'<h1>'+t+'</h1></div>';
-const back=(t,destination='more')=>'<div class="row heading">'+round('go:'+destination,'ArrowLeft','Назад')+'<h1>'+t+'</h1></div>';
-const tabs=(list,a,selected)=>'<div class="tabs">'+list.map(([k,l])=>action(a+':'+k,l,k===selected?'on':'')).join('')+'</div>';
-function person(id){
- if(!inMarket(id))return;
- if(user===id){profileBack=page;return go('profile')}
- const p=people[id];
- const invite=!manager()&&id!==0?cta('invite:'+id,'Создать беседу','MessagesSquare'):'';
- sheet(identity(id),stack(`<div class="row">${avatar(id)}<div><b>${shop(id)}</b><small>${p.title}</small></div></div>`+invite+cta('go:chats','Общий чат','MessageCircle','light')));
-}
-function render(){
- document.documentElement.dataset.mp=page==='login'?'entry':page==='hub'||factoryRole()?'hub':mp?'wb':'ozon';
- document.title='УРУСОВ · '+(factoryRole()?roleLabels[workingRole]:markets[mp]);
- if(page==='login')app.innerHTML=landing();
- else if(['device','first','setup'].includes(page))neutralRender();
- else if(page==='room'){
-  if(!accessible(rooms[roomId]))return go('chats');
-  app.innerHTML=shellHeader()+conversation()+nav();
-  el('.messages').scrollTop=el('.messages').scrollHeight;
-  const form=el('.composer');
-  if(form)form.onsubmit=e=>{
-   e.preventDefault();
-   const r=rooms[roomId],msg=form.elements.msg.value.trim();
-   if(!writable(r)||!msg)return;
-   r.posts.push([user,msg,new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})]);
-   render();el('.composer input').focus();
+const el = (s) => document.querySelector(s);
+const dialog = el('dialog');
+const app = el('#app');
+const fmt = (n) => n.toLocaleString('ru-RU');
+const rub = (n) => fmt(n / 100) + ' ₽';
+const safe = (v) =>
+  String(v)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+const icon = (name, size = 21) => icons[name].replaceAll('SIZE', size);
+const brand =
+  '<div class="brand"><img src="../media/mark.webp" alt=""><div>УРУСОВ<em>Фулфилмент</em></div></div>';
+const arrow = icon('ChevronRight', 17);
+const action = (a, label, cls = '') =>
+  `<button type="button" class="${cls}" data-act="${a}">${label}</button>`;
+const round = (a, sym, title, tone = '') =>
+  `<button type="button" class="circle ${tone}" aria-label="${title}" data-act="${a}">${icon(sym, 20)}</button>`;
+const cta = (a, title, symbol, tone = '') =>
+  action(a, (symbol ? icon(symbol, 20) : '') + title, 'cta ' + tone);
+const tile = (sym, tone = '') => `<span class="tile ${tone}">${icon(sym)}</span>`;
+const row = (a, sym, title, detail, tone = '') =>
+  action(
+    a,
+    `${tile(sym, tone)}<span class="fill"><b>${title}</b><small>${detail}</small></span>${arrow}`,
+    'item',
+  );
+const group = (title, link = '') => `<div class="line group"><h2>${title}</h2>${link}</div>`;
+const pair = (name, value) => `<div class="line"><span>${name}</span><b>${value}</b></div>`;
+const link = (a, l) => action(a, l + arrow, 'link');
+const stack = (content) => '<div class="stack">' + content + '</div>';
+const panel = (content) => '<section class="panel">' + content + '</section>';
+const markets = ['Ozon', 'Wildberries'],
+  roles = {
+    lead: 'Руководитель',
+    owner: 'Владелец товара',
+    seller: 'Селлер',
+    approve: 'Представитель фабрики',
+    dispatch: 'Координатор отгрузок',
   };
- } else {
-  const view={home,hub:hubScreen,orders,factory,chats,users:directory,jobs,stock:stockScreen,requests,returns:returnsScreen,profile:operationsProfile,money,report};
-  app.innerHTML=shellHeader()+'<main>'+view[page]()+'</main>'+nav();
-  if(page==='profile')bindAccount(el('#personal'),false);
- }
- if(parent!==window)parent.postMessage({user,page,mp},'*');
+let data = null,
+  page = 'home',
+  market = '',
+  scope = '',
+  actions = [],
+  busy = false;
+const me = () => data.me,
+  lead = () => me().role === 'lead',
+  factory = () => ['approve', 'dispatch'].includes(me().role);
+const feature = (k) => me().flags.includes(k),
+  choices = () => (lead() ? markets : Object.keys(me().shops));
+const sum = (list, fn) => list.reduce((n, x) => n + fn(x), 0);
+const who = (id) => data.people?.find((p) => p.id === id);
+const display = (p) =>
+  [p?.name || p?.profile?.name, p?.surname || p?.profile?.surname].filter(Boolean).join(' ') ||
+  p?.login ||
+  'Участник';
+const nameOf = (id) => safe(display(who(id)));
+const shop = (id, m = market) => safe(who(id)?.shops[m] || display(who(id)));
+const shops = () => data.people.filter((p) => p.shops[market] && p.enabled !== 0 && !p.temporary);
+const selected = (r) => r.market === market && (!scope || r.shop === scope);
+const dateTime = (t) =>
+  new Date(t * 1000).toLocaleString('ru-RU', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+    timeZone: 'Europe/Moscow',
+  });
+const itemName = (p) => safe([p.model, p.sku, p.size].filter(Boolean).join(' · '));
+const title = (t) => '<div class="heading"><h1>' + t + '</h1></div>';
+const card = (body) => panel('<div class="live stack">' + body + '</div>');
+const list = (rows, fn, empty = 'Пока нет записей') =>
+  rows.map(fn).join('') || '<small>' + empty + '</small>';
+const details = (label, content) =>
+  '<details><summary>' + label + '</summary>' + stack(content) + '</details>';
+const bind = (fn) => 'fn:' + (actions.push(fn) - 1);
+const btn = (label, fn) => cta(bind(fn), label, null, 'light');
+const input = (key, label, type = 'text', value = '', optional = false, extra = '') =>
+  `<label class="live-field">${label}<input type="${type}" name="${key}" value="${safe(value)}" ${optional ? '' : 'required'} ${extra}></label>`;
+const num = (k, l, v = '', min = 1) =>
+  input(k, l, 'number', v, false, 'min="' + min + '" max="999999" step="1"');
+const money = (k, l, v = '') =>
+  input(k, l + ' · ₽', 'text', v, false, 'inputmode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?"');
+const kop = (s) => Math.round(Number(s.replace(',', '.')) * 100);
+const tick = (k, label, v = false, required = false) =>
+  `<label class="row"><input type="checkbox" name="${k}" ${v ? 'checked' : ''} ${required ? 'required' : ''}>${label}</label>`;
+const select = (key, label, options, v = '', optional = false) =>
+  `<label>${label}<select name="${key}" ${optional ? '' : 'required'}>${options.map(([id, text]) => `<option value="${safe(id)}" ${id === v ? 'selected' : ''}>${safe(text)}</option>`).join('')}</select></label>`;
+const opts = (rows) => rows.map((p) => [p.id, display(p) + (p.shops[market] ? ' · ' + p.shops[market] : '')]);
+function form(fields, label, submit) {
+  return `<form class="stack" data-submit="${bind(submit)}">${fields}<button class="cta" type="submit">${label}</button><small role="alert"></small></form>`;
 }
-function go(nextPage){
- if(factoryRole()&&!['factory','profile','login'].includes(nextPage))nextPage='factory';
- if(nextPage==='users'&&!manager())nextPage='home';
- if(nextPage==='requests'&&(warehouseId!=='kchr'||manager()&&shopScope!==null))nextPage='stock';
- if(nextPage==='room'&&warehouseId!=='kchr')nextPage='chats';
- if(shutdownTour){shutdownTour();shutdownTour=null}
- if(dialog.open)dialog.close();
- page=nextPage;render();scrollTo(0,0);
+function op(label, endpoint, args, fields = '', build = () => ({})) {
+  return form(fields, label, (f, node) => send(endpoint, { ...args, ...build(f, node) }, node));
 }
-function visit(id,m,target){
- if(!demoData.roleGrants[id])return;
- user=id;workingRole=demoData.roleGrants[id][0];
- warehouseId='kchr';shopScope=null;financeShop=null;profileBack=factoryRole()?'factory':'home';
- reportBack='home';moneyBack='home';roomFilter='all';fboStatus='all';
- mp=marketAccess().includes(m)?m:(marketAccess()[0]??0);
- go(factoryRole()?'factory':target);
+function sheet(label, body) {
+  dialog.innerHTML =
+    '<div class="sheet-head line"><h2>' +
+    label +
+    '</h2>' +
+    round('close', 'X', 'Закрыть') +
+    '</div><div class="sheet-body">' +
+    stack(body) +
+    '</div>';
+  if (!dialog.open) dialog.showModal();
+  el('.sheet-body').scrollTop = 0;
 }
-document.addEventListener('change',event=>{
- if(event.target.matches('[data-filter="fbo"]')){fboStatus=event.target.value;render()}
-});
-document.addEventListener('click',event=>{
- const target=event.target.closest('[data-act]');
- if(!target)return;
- const [act,arg]=target.dataset.act.split(':');
- const id=Number(arg);
- switch(act){
- case 'size':
-  if(page==='stock'&&!manager()&&variations[id]){
-   const scope=target.closest('.sizes');
-   scope.querySelectorAll('.size-row').forEach(button=>button.setAttribute('aria-pressed',String(button===target)));
-   for(const op of ['ask','give']){
-    const button=scope.querySelector('[data-act^="'+op+':"]');
-    if(button)button.dataset.act=op+':'+id;
-   }
+async function api(path, args, nonce) {
+  const post = args !== undefined,
+    raw = args instanceof File;
+  const headers = { 'X-Urusov': '1' };
+  if (post && !raw) headers['Content-Type'] = 'application/json';
+  if (nonce) headers['Idempotency-Key'] = nonce;
+  const r = await fetch('/api/' + path, {
+    method: post ? 'POST' : 'GET',
+    headers,
+    body: post ? (raw ? args : JSON.stringify(args)) : undefined,
+    cache: 'no-store',
+  });
+  const out = await r.json();
+  if (!r.ok) {
+    if (r.status === 401 && path !== 'login') {
+      data = null;
+      page = 'home';
+      scope = market = '';
+      render();
+    }
+    throw Error(out.error || 'Обнови данные');
   }
-  break;
- case 'ask': case 'give': case 'record': case 'other': case 'pick': case 'take': case 'cancel': case 'reject': case 'short': case 'none': case 'undo':
-  if(warehouseId==='kchr'&&!factoryRole()&&(!manager()||shopScope===null))moveAction(act,id);break;
- case 'go':
-  if(arg==='profile')profileBack=page;
-  if(arg==='report')reportBack=page;
-  if(arg==='money'){if(page!=='money')moneyBack=page;financeShop=null}
-  go(arg);break;
- case 'as':visit(id,mp,'hub');break;
- case 'enter':visit(id,mp,page==='first'?'setup':'hub');break;
- case 'demoAccount':chooseDemo();break;
- case 'demoAs':visit(id,mp,['device','first'].includes(page)?page:'hub');break;
- case 'signout':signout();break;
- case 'confirmExit':visit(1,0,'login');break;
- case 'trial':openTrial();break;
- case 'choose':if(inMarketFor(user,id))visit(user,id,'home');break;
- case 'market':if(!factoryRole()&&marketAccess().includes(id)){mp=id;shopScope=null;financeShop=null;fboStatus='all';go(page==='room'?'chats':page)}break;
- case 'switch':switcher();break;
- case 'context':showContext();break;
- case 'workRole':changeWorkRole(arg);break;
- case 'warehouse':changeWarehouse(id);break;
- case 'newWarehouse':newWarehouse();break;
- case 'shops':showShops();break;
- case 'shopScope':chooseShop(arg);break;
- case 'demoRoles':demoRoles();break;
- case 'demoVisit':visit(id,mp,'home');break;
- case 'storeDetail':storeDetail(id);break;
- case 'storeRoute':{
-  const [shopId,destination]=arg.split('~');
-  if(manager()&&visibleShops().includes(+shopId)&&['stock','report','money'].includes(destination)){
-   shopScope=+shopId;financeShop=null;reportBack='users';moneyBack='users';go(destination);
-  }break;
- }
- case 'grantWarehouse':
-  if(manager()&&visibleShops().includes(id)){
-   if(demoData.creationGrants.has(id))demoData.creationGrants.delete(id);else demoData.creationGrants.add(id);
-   storeDetail(id);
-  }break;
- case 'fbsFilter':if(Object.hasOwn(fbsStages,arg)){fbsFilter=arg;go('orders')}break;
- case 'fbs':showFbs(arg);break;
- case 'advanceFbs':advanceFbs(arg);break;
- case 'finance':if(manager()&&financeRows().some(r=>r.shop===id)){financeShop=id;render()}break;
- case 'fboNew':createFbo();break;
- case 'return':showReturn(id);break;
- case 'services':sheet('Услуги для селлеров',stack('<small>Пример будущего раздела</small>'+panel('<div class="item">'+tile('Package')+'<div><b>Оформление карточек</b><small>Описание, фотографии и инфографика</small></div></div><div class="item">'+tile('Boxes')+'<div><b>Индивидуальная упаковка</b><small>Подбор материалов под товар</small></div></div>')));break;
- case 'goods':sheet('Витрина товаров',stack('<p class="dialogtext">Раздел для будущих предложений селлерам. Здесь появятся только товары, которые владелец решит показать.</p>'));break;
- case 'info':about();break;
- case 'login':login();break;
- case 'stage':stage(id);break;
- case 'close':dialog.close();break;
- case 'intakeNew':createIntake();break;
- case 'factorySchedule':factorySchedule();break;
- case 'intake':showIntake(id);break;
- case 'intakeAction':{const [batchId,key]=arg.split('~');intakeAction(+batchId,key);break;}
- case 'task':order(id);break;
- case 'next':{
-  const t=visibleTasks().find(t=>t.id===id);
-  if(!manager()||!t||t.step>=4)break;
-  t.step++;t.history.push(stages[t.step]+' · '+stamp());dialog.close();render();notify(stages[t.step]);break;
- }
- 
- 
- case 'payment':if(manager())payment(id);break;
- case 'calc':if(manager())calc();break;
- 
- case 'person':person(id);break;
- case 'filter':roomFilter=arg;render();break;
- case 'new':newRoom();break;
- case 'invite':newRoom(id);break;
- case 'room':if(rooms[id]&&accessible(rooms[id])){roomId=id;go('room')}break;
- case 'members':roomPeople();break;
- }
+  return out;
+}
+async function send(path, args, node) {
+  const key = ['setup', 'login'].includes(path) ? path : JSON.stringify(args);
+  if (node.previous !== key) {
+    node.nonce = crypto.randomUUID();
+    node.previous = key;
+  }
+  const result = await api(path, args, node.nonce);
+  if (['logout', 'revoke_sessions'].includes(path)) {
+    data = null;
+    scope = market = '';
+    page = 'home';
+    render();
+    return;
+  }
+  if (path === 'setup' || path === 'login') page = 'home';
+  if (result.temporary) {
+    sheet(
+      'Временный пароль',
+      pair('Логин', safe(args.login || who(args.target)?.login)) +
+        '<code>' +
+        safe(result.temporary) +
+        '</code><small>Показывается один раз. Передай лично. Действует 48 часов.</small>' +
+        btn('Готово', () => refresh()),
+    );
+    return;
+  }
+  await refresh();
+}
+async function refresh(next = page) {
+  const previous = data?.me.id;
+  data = await api('state');
+  if (data.me.id !== previous) {
+    market = '';
+    scope = '';
+    next = 'home';
+  }
+  if (!choices().includes(market)) market = choices()[0] || '';
+  page = next;
+  render();
+}
+function render() {
+  dialog.close();
+  dialog.innerHTML = '';
+  actions = [];
+  if (!data || data.setup) {
+    document.documentElement.dataset.mp = 'entry';
+    app.innerHTML = entry();
+    return;
+  }
+  if (factory() && !['profile', 'factory'].includes(page)) page = 'factory';
+  document.documentElement.dataset.mp =
+    !market || page === 'hub' ? 'hub' : market === markets[0] ? 'ozon' : 'wb';
+  const view = {
+    home,
+    hub,
+    profile,
+    users: directory,
+    factory: intakes,
+    stock: stockScreen,
+    requests: transfers,
+    jobs: () => shipments('fbo'),
+    orders: () => shipments('fbs'),
+    returns: returnsScreen,
+    money: finance,
+    report: ownerReport,
+    chats,
+  };
+  app.innerHTML = shellHeader() + '<main>' + view[page]() + '</main>' + nav();
+}
+async function run(fn, node) {
+  if (busy) return;
+  busy = true;
+  try {
+    await fn();
+  } catch (e) {
+    const alert = node?.isConnected && node.querySelector('[role=alert]');
+    if (alert) alert.textContent = e.message;
+    else if (data || !app.innerHTML)
+      sheet('Проверь данные', '<p>' + safe(e.message) + '</p>' + btn('Обновить', () => refresh()));
+  } finally {
+    busy = false;
+  }
+}
+document.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const node = e.target;
+  const args = Object.fromEntries(new FormData(node));
+  run(() => actions[node.dataset.submit.split(':')[1]](args, node), node);
 });
-
-window.addEventListener('message',e=>{
- const d=e.data;
- if(parent===window||e.source!==parent||e.origin!==location.origin)return;
- if(!['login','home','stock','jobs','users','chats','money','profile','report','requests','factory','hub'].includes(d?.page))return;
- visit(d.user,d.mp,d.page);
- if(d.open==='tour'&&page==='login')openTrial();
- if(d.open==='ask'&&!manager())openTransfer(2);
- if(['new','calc','info','services','goods'].includes(d.open)){
- if(d.open==='new'&&!manager())newRoom();
- else if(d.open==='calc'&&manager())calc();
- else if(d.open==='info')about();
- else if(['services','goods'].includes(d.open))el('[data-act='+d.open+']')?.click();
- }
+document.addEventListener('click', (e) => {
+  const target = e.target.closest('[data-act]');
+  if (!target) return;
+  const [act, arg] = target.dataset.act.split(':');
+  run(async () => {
+    if (act === 'fn') await actions[arg](target);
+    if (act === 'go') {
+      await refresh(arg);
+      scrollTo(0, 0);
+    }
+    if (act === 'close') dialog.close();
+  });
 });
-
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && data && !dialog.open && !el('form:focus-within')) run(() => refresh());
+});
+run(() => refresh());

@@ -1,0 +1,80 @@
+.live {
+  padding: 15px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.live .line {
+  flex-wrap: wrap;
+}
+.live .line b {
+  max-width: 100%;
+}
+.live-field:has(input:required:valid)::after {
+  content: '✓';
+  color: #6beca4;
+  position: absolute;
+  right: 5px;
+  top: 0;
+}
+.live-field {
+  position: relative;
+}
+.live img {
+  max-width: 100%;
+  border-radius: 12px;
+}
+.live details,
+.live summary,
+form,
+.stack > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 10px 0;
+}
+summary + div {
+  padding: 6px 0 12px;
+}
+form [role='alert']:empty {
+  display: none;
+}
+form [role='alert'] {
+  color: #ffb7ab;
+}
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+}
+code,
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+  font: inherit;
+}
+.live .cta,
+form .cta {
+  overflow-wrap: anywhere;
+}
+.live .row {
+  min-height: 36px;
+}
+.live select,
+.live input:not([type='checkbox']),
+.sheet-body :is(input:not([type='checkbox']), select) {
+  max-width: 100%;
+  background: var(--recess);
+  color: var(--ink);
+  border-color: var(--line);
+}
+.live input[type='checkbox'],
+.sheet-body input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+}

@@ -1,0 +1,10 @@
+[Unit]
+Description=URUSOV nightly encrypted snapshot
+
+[Timer]
+OnCalendar=*-*-* 02:15:00
+Persistent=true
+Unit=urusov-backup.service
+
+[Install]
+WantedBy=timers.target

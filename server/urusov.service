@@ -1,0 +1,21 @@
+[Unit]
+Description=URUSOV warehouse
+After=network.target
+
+[Service]
+User=urusov
+WorkingDirectory=/opt/urusov/current
+EnvironmentFile=/etc/urusov/web.env
+ExecStart=/opt/urusov/venv/bin/python -m uvicorn server.web:app --host 127.0.0.1 --port 8080 --workers 1 --no-access-log --proxy-headers --forwarded-allow-ips 127.0.0.1 --limit-concurrency 20
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/urusov
+InaccessiblePaths=-/mnt/urusov-backups
+Environment=PYTHONDONTWRITEBYTECODE=1
+
+[Install]
+WantedBy=multi-user.target

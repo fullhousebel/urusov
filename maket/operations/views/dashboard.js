@@ -1,20 +1,94 @@
-function home(){
- const photos=action('go:report','<span class="hero-caption"><small>Сегодня передано в доставку по ФБС</small><strong>'+(hasFbsData()?pairCount(sameDayPairs()):'Нет данных')+'</strong>'+icon('ArrowUpRight',18)+'</span>','work-photo main-photo');
- const money=financeRows();
- const outstanding=money.length?(manager()?sum(money,e=>Math.max(0,owed(e))):sum(money,owed)):null;
- const moneyLabel=manager()?'К получению':outstanding<0?'Переплата':'К оплате';
- const moneyCard=action('go:money','<span>'+moneyLabel+'</span><strong>'+(outstanding===null?'Нет данных':rub(Math.abs(outstanding)))+
-  '</strong><small>За услуги склада · декабрь</small>'+arrow,'work-card finance-card');
- const ordersCard='<section class="work-card order-card"><h2>ФБС</h2>'+Object.entries(fbsStages).map(([key,label])=>{
-  const n=demoData.fbs.filter(e=>currentMarketScope(e)&&e.status===key).length;
-  return action('fbsFilter:'+key,'<span>'+label+'</span><b>'+(key==='sent'?shipmentCount(n):orderCount(n))+'</b>'+arrow,'fbs-shortcut');
- }).join('')+'</section>';
- const pending=intakeList().filter(b=>b.state==='ready');
- const relevant=intakeList().find(b=>['approved','ready','transit'].includes(b.state));
- const intake=manager()?(pending.length?panel(row('go:factory','Truck','Приём с фабрики',countNamed(pending.length,['партия готова','партии готовы','партий готовы'])+' к забору')):''):
-  relevant?panel(row('intake:'+relevant.id,'Truck','Партия с фабрики',intakeStages[relevant.state])):'';
- return title('Главная')+photos+'<div class="work-grid">'+moneyCard+ordersCard+'</div>'+
- '<div class="work-stack">'+intake+
- panel(row('go:stock','Boxes','Свободный остаток на складе',pairCount(stockPairs())+' · По моделям и размерам'))+
- (manager()?panel(row('go:users','Users','Пользователи','Магазины и разрешения')):'')+'</div>';
+function nav() {
+  if (factory()) return '';
+  const links = [
+    ['home', 'House', 'Главная'],
+    ['factory', 'Truck', 'Приём'],
+    ['stock', 'Boxes', 'Остатки'],
+    ['jobs', 'Warehouse', 'ФБО'],
+    ['chats', 'MessagesSquare', 'Чаты'],
+  ];
+  const active =
+    { requests: 'stock', returns: 'stock', orders: 'home', money: 'home', report: 'stock' }[page] || page;
+  return (
+    '<nav aria-label="Основные разделы">' +
+    links
+      .map(
+        ([key, symbol, label]) =>
+          `<button type="button" data-act="go:${key}" ${key === active ? 'class="active" aria-current="page"' : ''}><span aria-hidden="true">${icon(symbol, 22)}</span>${label}</button>`,
+      )
+      .join('') +
+    '</nav>'
+  );
+}
+function home() {
+  const fbs = data.jobs.filter((j) => selected(j) && j.mode === 'fbs');
+  const today = sum(
+    fbs.filter((j) => j.sent && new Date((j.sent + 10800) * 1000).toISOString().slice(0, 10) === data.today),
+    (j) => sum(j.lines, (l) => l.qty),
+  );
+  const photos = action(
+    'go:orders',
+    '<span class="hero-caption"><small>Сегодня передано в доставку по ФБС</small><strong>' +
+      fmt(today) +
+      ' шт</strong>' +
+      icon('ArrowUpRight', 18) +
+      '</span>',
+    'work-photo main-photo',
+  );
+  const money = data.statements.filter((s) => selected(s) && s.month === data.today.slice(0, 7));
+  const moneyCard = action(
+    'go:money',
+    '<span>' +
+      (lead() ? 'К получению' : 'К оплате') +
+      '</span><strong>' +
+      rub(sum(money, (s) => (lead() && !scope ? Math.max(s.closing, 0) : s.closing))) +
+      '</strong><small>За услуги склада</small>' +
+      arrow,
+    'work-card finance-card',
+  );
+  const ordersCard =
+    '<section class="work-card order-card"><h2>ФБС</h2>' +
+    [
+      ['ordered', 'К сборке'],
+      ['packing', 'В сборке'],
+      ['delivery', 'В пути'],
+    ]
+      .map(([key, label]) =>
+        action(
+          'go:orders',
+          '<span>' + label + '</span><b>' + fbs.filter((j) => j.state === key).length + '</b>' + arrow,
+          'fbs-shortcut',
+        ),
+      )
+      .join('') +
+    '</section>';
+  return (
+    title('Главная') +
+    (market ? photos + '<div class="work-grid">' + moneyCard + ordersCard + '</div>' : '') +
+    '<div class="work-stack">' +
+    panel(
+      row(
+        'go:stock',
+        'Boxes',
+        'Свободный остаток на складе',
+        fmt(
+          sum(
+            data.positions.filter((p) => !scope || p.holder === scope),
+            (p) => p.free,
+          ),
+        ) + ' шт · На обе площадки',
+      ) +
+        row(
+          'go:requests',
+          'Package',
+          'Запросы и передачи',
+          'К подтверждению · ' +
+            data.transfers.filter((t) => ['pending', 'requested'].includes(t.state)).length,
+        ) +
+        row('go:returns', 'RotateCcw', 'Возвраты', 'Принято на склад') +
+        row('go:users', 'Users', 'Люди', lead() ? 'Магазины и разрешения' : 'Коллеги'),
+    ) +
+    card(pair('Пользователи', data.users) + pair('Всего отгружено', fmt(data.shipped) + ' шт')) +
+    '</div>'
+  );
 }
