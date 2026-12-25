@@ -1,0 +1,25 @@
+:root[data-tone][data-operations][data-mp="ozon"]{
+ --canvas:linear-gradient(154deg,#223653 0%,#171f36 48%,#101927 100%);
+ --paper:#171f36;--recess:#151e30;--surface:#22314c;--icons:#293a53;--tint:#2d4161;--line:#52607a81;
+ --selected:#303f5c;--sub:#c0ccdf;--light:#bed6f9;--brand:#376fbd;
+}
+:root[data-tone][data-operations][data-mp="wb"]{
+ --canvas:linear-gradient(154deg,#422945 0%,#2c203a 48%,#1d172b 100%);
+ --paper:#2c203a;--recess:#261c32;--surface:#3b2b48;--icons:#4a3655;--tint:#563e60;--line:#79628580;
+ --selected:#503e61;--sub:#ddd0e1;--light:#edcef3;--brand:#844e96;
+}
+:root[data-tone][data-operations]:is([data-mp="hub"],[data-mp="entry"]){
+ --canvas:linear-gradient(154deg,#34372e 0%,#292b26 48%,#1b211c 100%);
+ --paper:#292b26;--recess:#242820;--surface:#353a31;--icons:#3f4a3d;--tint:#475945;--line:#68766290;
+ --selected:#3e5946;--sub:#d0d7ca;--light:#d5e9d8;--brand:#698c72;
+}
+:root[data-tone][data-operations] {
+ --navy:#101c2d;
+ --cash-bg:#244b44;
+ --cash-ink:#f3fff8;
+ --orders-bg:#eee1cf;
+ --orders-ink:#30271e;
+}
+:root[data-operations][data-tone] :is(.switch,.hub-pill,.cta:not(.light),nav [aria-current]) {
+ box-shadow:inset 0 0 0 1px #ffffff25;
+}
