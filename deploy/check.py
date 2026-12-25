@@ -1,6 +1,7 @@
 """Offline smoke test: python3 -B deploy/check.py in a full Git checkout."""
 from pathlib import Path
 import re
+import json
 import subprocess as sp
 import tempfile
 from urllib.parse import urljoin
@@ -10,8 +11,22 @@ import hostkey as app
 
 def check():
     repo = Path(__file__).resolve().parents[1]
-    app.REMOTE = str(repo)
-    app.BRANCH = "HEAD"
+    catalog = json.loads((repo / "deploy/releases.json").read_text())
+    sha = catalog["current"]
+    previous = "1" * 40
+    corrupted = "2" * 40
+
+    def offline(ref, name):
+        if ref == app.BRANCH:
+            assert name == "deploy/releases.json"
+            return json.dumps(catalog).encode()
+        if ref == corrupted and name == "maket/base.css":
+            return b"bad"
+        if ref in (previous, corrupted):
+            ref = sha
+        return sp.check_output(["git", "-C", repo, "cat-file", "blob", f"{ref}:{name}"])
+
+    app.download = offline
     with tempfile.TemporaryDirectory() as tmp:
         app.ROOT = Path(tmp)
         current = app.ROOT / "current"
@@ -35,7 +50,16 @@ def check():
             else:
                 raise AssertionError(invalid)
             assert current.resolve() == initial
-        previous = sp.check_output(["git", "-C", repo, "rev-parse", "10e0ba4^{commit}"]).decode().strip()
+        for version in (previous, corrupted):
+            catalog["versions"][version] = catalog["versions"][sha]
+        try:
+            app.deploy(["update", corrupted])
+        except SystemExit as error:
+            assert "Ошибка проверки" in str(error)
+        else:
+            raise AssertionError("Corrupt release accepted")
+        assert current.resolve() == initial
+        assert not (app.ROOT / "releases" / corrupted).exists()
         app.deploy(["update", previous])
         app.deploy(["update", previous])
         assert current.resolve().name == previous

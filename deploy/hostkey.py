@@ -1,7 +1,10 @@
 #!/usr/bin/python3 -I
 """Single-server installer and static demo release manager (Ubuntu 24.04)."""
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 import fcntl
+import hashlib
+import json
 import os
 import re
 import shutil
@@ -14,7 +17,7 @@ BASE = Path("/srv/urusov")
 ROOT = BASE / "site"
 CLI = "/usr/local/bin/urusov"
 USER = "urusov"
-REMOTE = "https://github.com/fullhousebel/urusov.git"
+RAW = "https://raw.githubusercontent.com/fullhousebel/urusov"
 BRANCH = "refs/heads/deploy/hostkey"
 DOMAIN = "ffurusov.ru"
 CADDY = """# URUSOV test site
@@ -64,28 +67,38 @@ def run(*args, **kwargs):
     sp.run(args, check=True, **kwargs)
 
 
-def git(*args):
-    return sp.check_output(["git", "-C", ROOT / "source.git", *args])
+def download(ref, name):
+    url = f"{RAW}/{ref}/{name}"
+    try:
+        return sp.check_output(["curl", "-q", "--fail", "--silent", "--show-error",
+                                "--proto", "=https", "--connect-timeout", "6",
+                                "--max-time", "35", "--retry", "2", "--retry-delay", "1",
+                                "--max-filesize", "8388608", url])
+    except sp.CalledProcessError:
+        raise SystemExit(f"Не удалось скачать {name} из GitHub")
 
 
 def release(revision):
-    repo = ROOT / "source.git"
-    if not repo.exists():
-        run("git", "init", "--bare", "-q", repo)
-    git("fetch", "--quiet", "--no-tags", REMOTE, BRANCH)
-    head = git("rev-parse", "FETCH_HEAD").decode().strip()
-    if revision:
+    if revision is not None:
         require(re.fullmatch("[0-9a-f]{40}", revision), "Нужен полный SHA коммита")
-        git("merge-base", "--is-ancestor", revision, head)
-    sha = revision or head
+    catalog = json.loads(download(BRANCH, "deploy/releases.json"))
+    sha = revision or catalog["current"]
+    require(re.fullmatch("[0-9a-f]{40}", sha) and sha in catalog["versions"],
+            "Этого выпуска пока нет в списке проверенных версий")
+    expected = catalog["versions"][sha]
     releases = ROOT / "releases"
     releases.mkdir(exist_ok=True)
     target = releases / sha
     if not target.exists():
-        with tempfile.TemporaryDirectory(dir=releases) as tmp:
+        print(f"GitHub: {sha[:8]} · {len(FILES)} файлов", flush=True)
+        with tempfile.TemporaryDirectory(dir=releases) as tmp, ThreadPoolExecutor(4) as pool:
             stage = Path(tmp) / sha
-            for name in FILES:
-                data = git("cat-file", "blob", f"{sha}:{name}")
+            digest = hashlib.sha256()
+            contents = pool.map(lambda name: download(sha, name), FILES)
+            for i, (name, data) in enumerate(zip(FILES, contents, strict=True), 1):
+                digest.update(hashlib.sha256(data).digest())
+                if i % 6 == 0:
+                    print(f"{i}/{len(FILES)}", flush=True)
                 require(data and not data.startswith(b"version https://git-lfs"), name)
                 path = stage / name
                 if name == APP + "index.html":
@@ -94,6 +107,7 @@ def release(revision):
                     data = data.replace(b'<head>', b'<head>\n<base href="/maket/operations/">', 1)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(data)
+            require(digest.hexdigest() == expected, "Ошибка проверки файлов. Выпуск не активирован.")
             (stage / "version.txt").write_text(sha + "\n")
             stage.rename(target)
     return target
@@ -155,20 +169,23 @@ def verify():
     url = "https://" + DOMAIN
     curl = ["curl", "-fsS", "--connect-timeout", "5", "--max-time", "10",
             "--proto", "=https", "-A", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile"]
+    print("Проверяю HTTPS для основного адреса и www (до двух минут)…", flush=True)
     deadline = time.monotonic() + 120
     while True:
         try:
-            if sp.check_output(curl + [url + "/version.txt"]).decode().strip() == sha:
-                break
-        except sp.CalledProcessError:
-            pass
-        require(time.monotonic() < deadline, "HTTPS ещё не подтверждён. Проверь DNS, порты 80/443 и журнал Caddy.")
-        time.sleep(4)
+            version = sp.check_output(curl + [url + "/version.txt"], stderr=sp.PIPE)
+            require(version.decode().strip() == sha, "Домен отдаёт другую версию. Проверь DNS.")
+            redirect = sp.check_output(curl + ["-o", "/dev/null", "-w", "%{redirect_url}",
+                                              "https://www." + DOMAIN + "/"], stderr=sp.PIPE)
+            require(redirect.decode() == url + "/", "Проверь перенаправление www")
+            break
+        except sp.CalledProcessError as error:
+            if time.monotonic() >= deadline:
+                raise SystemExit(f"{error.cmd[-1]}: {error.stderr.decode().strip()} — проверь DNS, порты 80/443 и журнал Caddy.")
+            time.sleep(4)
     require(b"data-operations" in sp.check_output(curl + [url + "/"]), "Проверь главную")
     for item in ["ui.js", "media/emblem.png", "operations.css"]:
         run(*curl, "-o", "/dev/null", url + "/" + APP + item)
-    redirect = sp.check_output(curl + ["-o", "/dev/null", "-w", "%{redirect_url}", "https://www." + DOMAIN + "/"])
-    require(redirect.decode() == url + "/", "Проверь перенаправление www")
     run("systemctl", "is-enabled", "caddy")
     run("systemctl", "is-active", "caddy")
     print("HTTPS OK", url, sha)
@@ -190,9 +207,10 @@ def install():
         run("useradd", "--system", "--home-dir", BASE, "--no-create-home", "--shell", "/bin/sh", USER)
     ROOT.mkdir(exist_ok=True)
     shutil.chown(ROOT, user=USER)
-    run("apt-get", "update")
-    run("apt-get", "install", "-y", "--no-remove", "caddy", "ca-certificates", "git", "curl", "openssh-server",
-        env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
+    if not (config.exists() and all(shutil.which(x) for x in ("caddy", "curl", "sshd", "ssh-keygen"))):
+        run("apt-get", "update")
+        run("apt-get", "install", "-y", "--no-remove", "caddy", "ca-certificates", "curl", "openssh-server",
+            env=dict(os.environ, DEBIAN_FRONTEND="noninteractive"))
     run("install", "-m", "0755", Path(__file__).resolve(), CLI)
     run(CLI, "update", *sys.argv[2:])
     proposed = config.with_name("Caddyfile.urusov")
@@ -214,7 +232,6 @@ def install():
 
 def main(args):
     os.umask(0o022)
-    os.environ["GIT_TERMINAL_PROMPT"] = "0"
     if os.getuid() == 0:
         if args[:1] == ["install"]:
             return install()
@@ -230,4 +247,7 @@ def main(args):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    try:
+        main(sys.argv[1:])
+    except sp.CalledProcessError as error:
+        raise SystemExit(f"Команда {error.cmd[0]} завершилась с ошибкой {error.returncode}")
