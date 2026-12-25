@@ -1,0 +1,12 @@
+[Unit]
+Description=URUSOV backup failure notification for %i
+
+[Service]
+Type=oneshot
+User=urusov-s3
+WorkingDirectory=/opt/urusov/backup-current
+ExecStart=/opt/urusov/backup-venv/bin/python -B -m server.backup alert
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes
+LimitCORE=0

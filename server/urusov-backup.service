@@ -1,17 +1,26 @@
 [Unit]
-Description=URUSOV encrypted SQLite snapshot
-RequiresMountsFor=/mnt/urusov-backups
-AssertPathIsMountPoint=/mnt/urusov-backups
+Description=URUSOV S3 encrypted upload with full readback
+Requires=urusov-snapshot.service
+After=urusov-snapshot.service network-online.target
+Wants=network-online.target
+OnFailure=urusov-backup-alert@%n.service
 
 [Service]
 Type=oneshot
-User=urusov
-WorkingDirectory=/opt/urusov/current
+User=urusov-s3
+WorkingDirectory=/opt/urusov/backup-current
 EnvironmentFile=/etc/urusov/backup.env
-ExecStart=/opt/urusov/venv/bin/python -m server.backup save
+LoadCredential=s3:/etc/urusov/s3.credentials
+LoadCredential=settings:/etc/urusov/backup.env
+LoadCredential=recipient:/etc/urusov/recipient.asc
+LoadCredential=approval:/etc/urusov/backup-restore-verified
+ExecStart=/opt/urusov/backup-venv/bin/python -B -m server.backup upload
+TimeoutStartSec=30min
 UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
-ReadWritePaths=/var/lib/urusov /mnt/urusov-backups
+InaccessiblePaths=/var/lib/urusov
+ReadWritePaths=/var/lib/urusov-s3
+LimitCORE=0
