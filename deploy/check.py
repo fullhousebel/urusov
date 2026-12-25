@@ -4,12 +4,46 @@ import re
 import json
 import subprocess as sp
 import tempfile
+from unittest.mock import patch
 from urllib.parse import urljoin
 
 import hostkey as app
 
 
+def check_certbot():
+    with tempfile.TemporaryDirectory() as tmp, patch.object(app, "run") as run:
+        base = Path(tmp)
+        config = base / "Caddyfile"
+        (base / ".hostkey-install").touch()
+        (base / "current").mkdir()
+        (base / "current/index.html").touch()
+        config.write_text(app.CADDY)
+        manual = app.certbot_config("a" * 64)
+        assert manual.count("\ttls ") == 2
+        with patch.object(app, "BASE", base), patch.object(app, "ROOT", base), \
+                patch.object(app, "import_certificate", return_value=manual):
+            run.side_effect = [None, None, sp.CalledProcessError(1, "systemctl"), None]
+            try:
+                app.configure_https(config, existing=True, certbot=True)
+            except sp.CalledProcessError:
+                assert config.read_text() == app.CADDY
+            else:
+                raise AssertionError("Expected rollback")
+            run.side_effect = None
+            app.configure_https(config, existing=True, certbot=True)
+            app.configure_https(config, existing=True)
+            assert config.read_text() == manual
+            config.write_text(manual + "# custom settings")
+            try:
+                app.configure_https(config, existing=True, certbot=True)
+            except SystemExit:
+                assert config.read_text().endswith("# custom settings")
+            else:
+                raise AssertionError("Custom configuration replaced")
+
+
 def check():
+    check_certbot()
     repo = Path(__file__).resolve().parents[1]
     catalog = json.loads((repo / "deploy/releases.json").read_text())
     sha = catalog["current"]
@@ -42,7 +76,7 @@ def check():
             assert (current / path).is_file(), path
         for path in [".git", "docs", "deploy", "AGENTS.md", "app.js", "maket/operations/README.md"]:
             assert not (current / path).exists()
-        for invalid in (["rollback"], ["update", "--help"], ["install"], ["status", "more"]):
+        for invalid in (["rollback"], ["update", "--help"], ["install"], ["certbot"], ["status", "more"]):
             try:
                 app.deploy(invalid)
             except SystemExit:

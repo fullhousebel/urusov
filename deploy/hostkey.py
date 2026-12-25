@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import subprocess as sp
 import sys
 import tempfile
@@ -49,6 +50,8 @@ www.ffurusov.ru {
 """
 OLD_CADDY = CADDY[CADDY.index("# URUSOV test site"):].expandtabs(4)
 CONFIG = Path("/etc/caddy/Caddyfile")
+LIVE = Path("/etc/letsencrypt/live") / DOMAIN
+TLS = CONFIG.parent / "urusov-tls"
 # No repository checkout, internal docs, passwords or service worker in the web root.
 FILES = """
 assets/fonts/GolosText.woff2
@@ -220,31 +223,73 @@ def verify():
     print("HTTPS OK", url, sha)
 
 
-def configure_https(config, *, existing=False):
+def certbot_config(version):
+    folder = TLS / version
+    directive = f"\ttls {folder}/fullchain.pem {folder}/privkey.pem\n"
+    sites = CADDY[CADDY.index("# URUSOV test site"):]
+    return f"# Certbot {version}\n" + sites.replace(DOMAIN + " {\n", DOMAIN + " {\n" + directive)
+
+
+def import_certificate():
+    require(all((LIVE / name).is_file() for name in ("fullchain.pem", "privkey.pem")),
+            f"Нет сертификата или ключа в {LIVE}")
+    TLS.mkdir(mode=0o750, exist_ok=True)
+    shutil.chown(TLS, user="root", group="caddy")
+    TLS.chmod(0o750)
+    # Snapshot Certbot's symlinks together. Never change permissions in /etc/letsencrypt.
+    with tempfile.TemporaryDirectory(dir=TLS) as tmp:
+        stage = Path(tmp)
+        chain = stage / "fullchain.pem"
+        key = stage / "privkey.pem"
+        for path in (chain, key):
+            run("install", "-g", "caddy", "-m", "0640", LIVE / path.name, path)
+        for host in (DOMAIN, "www." + DOMAIN):
+            run("openssl", "verify", "-purpose", "sslserver", "-verify_hostname", host,
+                "-untrusted", chain, chain)
+        try:
+            ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(chain, key, password=b"")
+        except ssl.SSLError:
+            raise SystemExit("Проверь соответствие сертификата и закрытого ключа")
+        version = hashlib.sha256(chain.read_bytes()).hexdigest()
+        target = TLS / version
+        if not target.exists():
+            shutil.chown(stage, user="root", group="caddy")
+            stage.chmod(0o750)
+            stage.rename(target)
+        run("openssl", "x509", "-in", target / chain.name, "-noout", "-enddate")
+    print("Сертификат Certbot. При ручной проверке DNS продли его до указанной даты.", flush=True)
+    return certbot_config(version)
+
+
+def configure_https(config, *, existing=False, certbot=False):
     original = config.read_text()
     backup = BASE / "Caddyfile.original"
     if existing:
         require((BASE / ".hostkey-install").exists() and (ROOT / "current/index.html").is_file(),
                 "Не найдена установка УРУСОВ")
+    marker = re.match(r"# Certbot ([a-f0-9]{64})\n", original)
+    manual = marker and original == certbot_config(marker[1])
     if existing or backup.exists():
-        require(original in (CADDY, OLD_CADDY) or (not existing and original == backup.read_text()),
+        require(manual or original in (CADDY, OLD_CADDY) or (not existing and original == backup.read_text()),
                 "Caddyfile изменён вручную. Проверь перед заменой.")
+    desired = import_certificate() if certbot else (original if manual else CADDY)
     proposed = config.with_name("Caddyfile.urusov")
-    proposed.write_text(CADDY)
-    run("caddy", "validate", "--config", proposed, "--adapter", "caddyfile")
+    proposed.write_text(desired)
+    run("runuser", "-u", "caddy", "--", "caddy", "validate", "--config", proposed,
+        "--adapter", "caddyfile", cwd="/")
     if not backup.exists():
         shutil.copy2(config, backup)
-    if original != CADDY:
+    if original != desired:
         shutil.copy2(config, BASE / "Caddyfile.previous")
         proposed.replace(config)
     else:
         proposed.unlink()
     try:
         run("systemctl", "enable", "--now", "caddy")
-        if original != CADDY:
+        if original != desired:
             run("systemctl", "reload", "caddy")
     except sp.CalledProcessError:
-        if original != CADDY:
+        if original != desired:
             proposed.write_text(original)
             proposed.replace(config)
             run("systemctl", "reload", "caddy")
@@ -285,8 +330,8 @@ def main(args):
     if os.getuid() == 0:
         if args[:1] == ["install"]:
             return install()
-        if args == ["https"]:
-            configure_https(CONFIG, existing=True)
+        if args in (["https"], ["certbot"]):
+            configure_https(CONFIG, existing=True, certbot=args == ["certbot"])
             if Path(__file__).resolve() != Path(CLI):
                 run("install", "-m", "0755", Path(__file__).resolve(), CLI)
             return verify()
