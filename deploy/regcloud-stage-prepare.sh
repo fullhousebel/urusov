@@ -9,7 +9,7 @@ readonly verified=e48d5d10c769a6ac528e30b84dd79c8e43e7f111
 readonly prod=/opt/urusov/current
 readonly repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 [[ $(id -u) == 0 ]]
-[[ $(hostname) == cv8543105 ]]
+[[ $(hostname -s) == cv8543105 ]]
 [[ $(git -C "$repo" rev-parse "$verified^{commit}") == "$verified" ]]
 prodsha=$(git -C "$prod" rev-parse HEAD)
 prodconf=$(sha256sum /etc/caddy/Caddyfile)
