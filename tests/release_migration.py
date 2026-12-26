@@ -15,11 +15,12 @@ from unittest.mock import patch
 
 BASE = "6425312299a405f8bd0408b914d07660866f0f61"
 VISUAL = "e1886db35a9aaf76068416d7ee2a36ac6047963d"
+PREVIOUS = "0a83343a03d8e2be71b90affa126e13f3c417a68"
 ORIGIN = "https://warehouse.invalid"
 TABLES = ("users", "records", "journal", "photos")
 
 
-def legacy_run(seed):
+def legacy_run(revision):
     # Executed in a separate interpreter against the exact archived revision.
     from PIL import Image
 
@@ -50,7 +51,7 @@ def legacy_run(seed):
             consent=accounts.policy()[1],
         )
 
-    if seed:
+    if revision == BASE:
         core.init()
         first = secrets.token_urlsafe(24)
         with core.transaction() as db:
@@ -98,6 +99,18 @@ def legacy_run(seed):
     else:
         for c, login in [(a, "old"), (b, "shop")]:
             post(c, "login", login=login, password=passwords[login])
+    if revision == PREVIOUS:
+        from server import documents
+        from tests.legal_fixture import bundle, choice
+
+        with core.transaction() as db:
+            documents.publish(db, bundle())
+        for c in (a, b):
+            docs = c.get("/api/agreements").json()
+            assert "publication" in docs
+            post(c, "agreements", publication=choice(docs["publication"], "granted"))
+        publication = b.get("/api/agreements").json()["publication"]
+        post(b, "agreements", publication=choice(publication, "revoked"))
     for c in (a, b):
         check_state(c.get("/api/state").json())
 
@@ -120,15 +133,15 @@ def archived(revision, folder, path, passwords):
         with tarfile.open(fileobj=git.stdout, mode="r|") as files:
             files.extractall(folder, filter="data")
     if git.returncode:
-        raise RuntimeError("Нужна полная история 6425312 и e1886db")
+        raise RuntimeError("Нужна история 6425312, e1886db и 0a83343")
     subprocess.run(
         [
             sys.executable,
             "-B",
             "-c",
-            "import runpy,sys; runpy.run_path(sys.argv[1])['legacy_run'](sys.argv[2]=='seed')",
+            "import runpy,sys; runpy.run_path(sys.argv[1])['legacy_run'](sys.argv[2])",
             str(Path(__file__).resolve()),
-            "seed" if revision == BASE else "read",
+            revision,
         ],
         cwd=folder,
         input=json.dumps(passwords).encode(),
@@ -231,12 +244,40 @@ class Migration(unittest.TestCase):
             after = snapshot(source)
             assert after["journal"][: len(before["journal"])] == before["journal"]
             assert all(after[k] == before[k] for k in ("users", "records", "photos"))
+            # Exercise the previous six-document application on the same isolated
+            # warehouse, with both a grant and a withdrawal in the historical log.
+            archived(PREVIOUS, root / "previous", source, passwords)
+
+            def history(db):
+                return [
+                    tuple(row)
+                    for row in db.execute(
+                        "SELECT * FROM editions JOIN decisions ON editions.id=decisions.edition ORDER BY seq"
+                    )
+                ]
+
+            with core.transaction(False) as db:
+                original = history(db)
+                assert [
+                    row["status"]
+                    for row in db.execute(
+                        "SELECT status FROM editions JOIN decisions ON editions.id=decisions.edition WHERE kind='publication' ORDER BY seq"
+                    )
+                ] == ["granted", "granted", "revoked"]
+            core.init()
+            with core.transaction() as db:
+                documents.publish(db, bundle())
+                assert history(db) == original
+            for c in (a, b):
+                check_state(c.get("/api/state").json())
+                assert "publication" not in c.get("/api/agreements").json()
             restored = root / "after.db"
             roundtrip(restored)
             with (
                 patch.dict(os.environ, URUSOV_DB=str(restored)),
                 core.transaction(False) as db,
             ):
+                assert history(db) == original
                 for row in db.execute("SELECT id FROM users WHERE temporary=0"):
                     assert documents.ready(documents.current(db, row["id"]))
             print("Migration, old passwords, permissions, documents and restore OK")

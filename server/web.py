@@ -207,7 +207,9 @@ def process(request, op, raw, secure):
         if not documents.ready(docs):
             if not write and op == "state":
                 return JSONResponse(
-                    dict(pending=documents.current(db, w.me, text=True))
+                    dict(
+                        pending=documents.current(db, w.me, text=True, first_login=True)
+                    )
                 )
             raise Problem("Подтверди актуальные документы", 428)
         if auth.setup_needed(w):
@@ -248,7 +250,16 @@ def process(request, op, raw, secure):
                 return JSONResponse({"error": "Проверь текущий пароль"}, 403)
             return signed(key)
         if op == "avatar":
-            require(portrait, "Сначала разреши использование фото в профиле")
+            revision = request.headers.get("x-urusov-portrait-consent")
+            if write and revision is not None:
+                check(raw, "Выбери фотографию")
+                documents.record(
+                    w,
+                    {"portrait": {"revision": revision, "status": "granted"}},
+                    adding_photo=True,
+                )
+            else:
+                require(portrait, "Сначала разреши использование фото в профиле")
             if write:
                 if raw:
                     w.db.execute(

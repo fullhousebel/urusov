@@ -94,7 +94,13 @@ def run(origin, first):
             assert page.locator("input[type=checkbox]").count() == 3
             click(page, "Подтвердить и продолжить")
             assert not page.locator("[name=surname]").count()
-            page.locator("dialog summary").filter(has_text="По желанию").click()
+            assert page.locator("dialog .decision").count() == 3
+            assert not page.locator("dialog select, dialog [name=portrait], dialog [name=cookies]").count()
+            assert "publication" not in page.locator("dialog").inner_text()
+            notice = page.locator("dialog summary").filter(has_text="cookies")
+            notice.click()
+            assert "cookies" in page.locator("dialog .edition:visible").inner_text()
+            notice.click()
             for item in page.locator("dialog .decision").all():
                 item.locator("summary").click()
                 assert (
@@ -104,8 +110,6 @@ def run(origin, first):
                 item.locator("summary").click()
             for kind in ("terms", "privacy", "personal"):
                 page.check(f"[name={kind}]")
-            for kind in ("cookies", "portrait", "publication"):
-                page.select_option(f"[name={kind}]", "declined")
             click(page, "Подтвердить и продолжить")
             page.locator("[name=surname]").wait_for()
             assert page.locator("[name=Ozon]").count() == 0

@@ -26,7 +26,7 @@ def mobile(pw, browser, origin, password):
         page.goto(origin)
         click("Документы и соглашения")
         page.locator("dialog summary").first.wait_for()
-        assert page.locator("dialog summary").count() == 6
+        assert page.locator("dialog summary").count() == 5
         page.locator("dialog summary").first.click()
         assert "<em>" in page.locator("dialog .edition").first.inner_text()
         assert page.locator("dialog .edition em").count() == 0
@@ -98,17 +98,47 @@ def mobile(pw, browser, origin, password):
         assert page.locator("#install-control").inner_text() == "Установлено"
         page.locator("#profile-documents > summary").click()
         page.locator("#profile-documents .decision").first.wait_for()
-        assert page.locator("#profile-documents .decision").count() == 6
-        page.locator("#profile-documents [data-kind=portrait] button").first.click()
-        page.locator("[name=portraitFile]").wait_for()
-        page.set_input_files(
-            "[name=portraitFile]", "maket/operations/media/touch-180.png"
-        )
-        click("Сохранить фото")
-        page.locator(".avatar img").wait_for()
+        assert page.locator("#profile-documents .decision").count() == 5
+        assert not page.locator("#profile-documents [data-kind=portrait] button, #profile-documents [data-kind=cookies] button").count()
+        assert "publication" not in page.locator("#profile-documents").inner_text()
+        assert not page.locator("[name=portrait]").count()
+        click("Добавить фото")
+        assert not page.is_checked("[name=portrait]")
+        page.locator("dialog summary").click()
+        assert "portrait" in page.locator("dialog .edition").inner_text()
+        fits()
+        assert page.locator("dialog").evaluate("d=>d.scrollWidth<=d.clientWidth")
+        click("Отказаться")
+        page.locator("dialog").wait_for(state="hidden")
+        assert page.locator(".avatar svg").count() == 1
+
+        def add_photo(label, ask):
+            click(label)
+            page.locator("[name=portraitFile]").wait_for()
+            page.set_input_files("[name=portraitFile]", "maket/operations/media/touch-180.png")
+            if ask:
+                assert not page.is_checked("[name=portrait]")
+                click("Сохранить фото")
+                assert page.locator("dialog[open]").count()
+                page.check("[name=portrait]")
+            else:
+                assert not page.locator("[name=portrait]").count()
+            click("Сохранить фото")
+            page.locator("dialog").wait_for(state="hidden")
+            page.locator(".avatar img").wait_for()
+            fits()
+
+        add_photo("Добавить фото", True)
+        add_photo("Заменить фото", False)
+        click("Удалить фото")
+        page.locator(".avatar svg").wait_for()
+        add_photo("Добавить фото", False)
         page.locator("#profile-documents > summary").click()
         click("Отозвать и удалить фото")
         page.locator(".avatar svg").wait_for()
+        click("Добавить фото")
+        assert not page.is_checked("[name=portrait]")
+        click("Закрыть")
         assert not page.evaluate("caches.keys()")
         if device == "Pixel 5":
             revised = bundle()

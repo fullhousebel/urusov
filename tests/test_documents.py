@@ -56,9 +56,9 @@ class Documents(Base):
             c.get("/api/state").json()["pending"]["terms"]["status"], "declined"
         )
         accept(c)
-        self.post(
-            c, "agreements", **{k: choice(docs[k], "declined") for k in legal.OPTIONAL}
-        )
+        self.assertEqual(set(docs), {"terms", "personal", "privacy", "cookies"})
+        self.post(c, "agreements", 422, cookies=choice(docs["cookies"], "granted"))
+        self.post(c, "agreements", 422, publication=choice(docs["cookies"], "granted"))
         self.assertIn("people", c.get("/api/state").json())
         self.post(c, "logout")
         self.post(c, "login", login="chief", password=self.secret)
@@ -66,7 +66,7 @@ class Documents(Base):
         with transaction(False) as db:
             events = db.execute("""SELECT status,version,decisions.stamp,uid FROM decisions JOIN editions
                  ON decisions.edition=editions.id ORDER BY seq""").fetchall()
-            self.assertEqual(len(events), 7)
+            self.assertEqual(len(events), 4)
             self.assertEqual(
                 [x["status"] for x in events[:4]],
                 ["declined", "accepted", "acknowledged", "granted"],
@@ -84,15 +84,15 @@ class Documents(Base):
         accept(c)
         stranger = self.logged(self.member())
         docs = c.get("/api/agreements").json()
-        grant = choice(docs["cookies"], "granted")
-        self.post(stranger, "agreements", 409, cookies=grant)
-        self.post(c, "agreements", cookies=grant)
-        self.post(c, "agreements", 409, cookies=grant)
+        refusal = choice(docs["portrait"], "declined")
+        self.post(stranger, "agreements", 409, portrait=refusal)
+        self.post(c, "agreements", portrait=refusal)
+        self.post(c, "agreements", 409, portrait=refusal)
         changed = bundle()
-        changed["documents"]["cookies"].update(version=2, body="Только тест 2")
+        changed["documents"]["portrait"].update(version=2, body="Только тест 2")
         self.publish(changed)
         self.assertIn("people", c.get("/api/state").json())
-        self.assertIsNone(c.get("/api/agreements").json()["cookies"]["status"])
+        self.assertIsNone(c.get("/api/agreements").json()["portrait"]["status"])
         changed["documents"]["terms"].update(version=2, body="Только тест 2")
         self.publish(changed)
         self.publish(changed)
@@ -111,7 +111,7 @@ class Documents(Base):
             self.publish(changed)
         with transaction(False) as db:
             self.assertEqual(
-                db.execute("SELECT COUNT(*) FROM editions").fetchone()[0], 8
+                db.execute("SELECT COUNT(*) FROM editions").fetchone()[0], 7
             )
         self.assertIn("people", c.get("/api/state").json())
 
@@ -125,8 +125,30 @@ class Documents(Base):
         self.assertFalse(c.get("/api/state").json()["avatar"])
         self.assertEqual(c.post(path, content=raw.getvalue()).status_code, 403)
         docs = c.get("/api/agreements").json()
-        self.assertIsNone(docs["publication"]["status"])
-        self.post(c, "agreements", portrait=choice(docs["portrait"], "granted"))
+        self.assertNotIn("publication", docs)
+        self.post(c, "agreements", 403, portrait=choice(docs["portrait"], "granted"))
+
+        def upload(photo, doc=docs["portrait"]):
+            return c.post(
+                path,
+                content=photo,
+                headers={"x-urusov-portrait-consent": doc["revision"]},
+            ).status_code
+
+        stranger = self.logged(self.member())
+        accept(stranger)
+        self.assertEqual(
+            upload(raw.getvalue(), stranger.get("/api/agreements").json()["portrait"]),
+            409,
+        )
+        self.assertEqual(upload(b""), 422)
+        self.assertEqual(upload(b"bad"), 422)
+        self.assertIsNone(c.get("/api/agreements").json()["portrait"]["status"])
+        self.post(c, "agreements", portrait=choice(docs["portrait"], "declined"))
+        self.assertIn("people", c.get("/api/state").json())
+        self.assertEqual(upload(raw.getvalue()), 409)
+        updated = c.get("/api/agreements").json()["portrait"]
+        self.assertEqual(upload(raw.getvalue(), updated), 200)
         self.assertEqual(c.post(path, content=raw.getvalue()).status_code, 200)
         self.assertEqual(c.get(path).headers["cache-control"], "no-store")
         self.assertTrue(c.get("/api/state").json()["avatar"])
@@ -134,20 +156,94 @@ class Documents(Base):
         other = self.logged(self.member())
         accept(other)
         self.assertEqual(other.get(path + "?uid=" + self.lead).status_code, 403)
-        for k in ("cookies", "publication"):
-            self.post(c, "agreements", **{k: choice(docs[k], "granted")})
         docs = c.get("/api/agreements").json()
-        self.post(
-            c, "agreements", **{k: choice(docs[k], "revoked") for k in legal.OPTIONAL}
-        )
+        self.post(c, "agreements", portrait=choice(docs["portrait"], "revoked"))
+        self.assertEqual(upload(raw.getvalue(), updated), 409)
+        self.assertEqual(c.post(path, content=raw.getvalue()).status_code, 403)
         self.assertEqual(c.get(path).status_code, 403)
         self.assertFalse(c.get("/api/state").json()["avatar"])
         with transaction(False) as db:
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM avatars").fetchone()[0], 0
             )
-            for k in legal.OPTIONAL:
-                self.assertEqual(legal.current(db, self.lead)[k]["status"], "revoked")
+            self.assertEqual(
+                legal.current(db, self.lead)["portrait"]["status"], "revoked"
+            )
+        renewed = c.get("/api/agreements").json()["portrait"]
+        self.assertEqual(upload(raw.getvalue(), renewed), 200)
+        new = bundle()
+        new["documents"]["portrait"]["version"] = 2
+        self.publish(new)
+        self.assertEqual(c.get(path).status_code, 403)
+        self.assertFalse(c.get("/api/state").json()["avatar"])
+        self.assertEqual(upload(raw.getvalue(), renewed), 409)
+        with transaction(False) as db:
+            self.assertFalse(db.execute("SELECT 1 FROM avatars").fetchone())
+
+    def test_optional_cookie_opt_in_is_independent(self):
+        self.publish()
+        c = self.logged()
+        accept(c)
+        docs = c.get("/api/agreements").json()
+        self.assertNotIn("optional_cookies", docs)
+        self.post(
+            c, "agreements", 422, optional_cookies=choice(docs["cookies"], "granted")
+        )
+        packet = bundle()
+        packet["documents"]["optional_cookies"] = dict(
+            version=1, title="Проверка", body="Тест"
+        )
+        self.publish(packet)
+
+        def select(status, expected=200):
+            doc = c.get("/api/agreements").json()["optional_cookies"]
+            self.assertFalse(doc["required"])
+            self.post(c, "agreements", expected, optional_cookies=choice(doc, status))
+            self.assertIn("people", c.get("/api/state").json())
+
+        self.assertIsNone(c.get("/api/agreements").json()["optional_cookies"]["status"])
+        select("declined")
+        select("granted")
+        select("revoked")
+        with self.assertRaises(Problem):
+            self.publish()
+        with transaction(False) as db:
+            self.assertIsNone(legal.current(db, self.lead)["cookies"]["status"])
+
+    def test_old_publication_is_history_only(self):
+        self.publish()
+        c = self.logged()
+        accept(c)
+        with transaction() as db:
+            old = db.execute(
+                "INSERT INTO editions VALUES(NULL,'publication',1,'old','old','legacy',1)"
+            ).lastrowid
+            db.execute(
+                "INSERT INTO decisions(uid,edition,status,stamp) VALUES(?,?,'granted',2)",
+                (self.lead, old),
+            )
+            db.execute(
+                "INSERT INTO decisions(uid,edition,status,stamp) SELECT ?,id,'granted',2 FROM editions WHERE kind='cookies'",
+                (self.lead,),
+            )
+        init()
+        self.publish()
+        for path in ("documents", "agreements"):
+            self.assertNotIn("publication", c.get("/api/" + path).json())
+        self.assertFalse(c.get("/api/state").json()["portrait"])
+        cookie = c.get("/api/agreements").json()["cookies"]
+        self.post(c, "agreements", cookies=choice(cookie, "revoked"))
+        self.post(c, "agreements", 422, publication=choice(cookie, "granted"))
+        with transaction(False) as db:
+            self.assertEqual(
+                [
+                    tuple(r)
+                    for r in db.execute(
+                        "SELECT status,stamp FROM decisions WHERE edition=?", (old,)
+                    )
+                ],
+                [("granted", 2)],
+            )
 
     def test_import_only_approved_editions(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -164,6 +260,21 @@ class Documents(Base):
                 path.write_text(invalid)
                 with self.assertRaises(Problem):
                     legal.load(path)
+            with self.assertRaises(Problem):
+                self.publish(
+                    dict(
+                        packet,
+                        documents=dict(
+                            packet["documents"],
+                            publication=packet["documents"]["portrait"],
+                        ),
+                    )
+                )
+            for key in legal.KINDS:
+                broken = bundle()
+                del broken["documents"][key]
+                with self.assertRaises(Problem):
+                    self.publish(broken)
             packet["documents"]["portrait"]["body"] = " "
             with self.assertRaises(Problem):
                 self.publish(packet)

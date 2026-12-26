@@ -2,12 +2,11 @@ const documentTitle = 'Документы и соглашения';
 const awaitingApproval =
   '<p>Документы на утверждении. Доступ к кабинету откроется после их публикации и подтверждения.</p>';
 const decisionLabels = {
-  terms: ['Принимаю условия', 'accepted'],
-  privacy: ['С политикой ознакомился', 'acknowledged'],
+  terms: ['Принимаю пользовательское соглашение', 'accepted'],
+  privacy: ['С политикой конфиденциальности ознакомлен', 'acknowledged'],
   personal: ['Даю согласие на обработку персональных данных', 'granted'],
-  cookies: ['Разрешаю необязательные cookies', 'granted'],
+  optional_cookies: ['Разрешаю необязательные cookies', 'granted'],
   portrait: ['Разрешаю использовать фото в профиле', 'granted'],
-  publication: ['Разрешаю публичное распространение фото', 'granted'],
 };
 const decisionStatus = {
   accepted: 'Принято',
@@ -56,6 +55,14 @@ async function decide(changes) {
   await refresh();
 }
 function decisionPanel(doc, first) {
+  if (doc.kind === 'cookies') {
+    const withdraw = doc.status === 'granted'
+      ? btn('Отозвать прежнее согласие на необязательные cookies', () =>
+          decide({ cookies: changeFor(doc, 'revoked') }),
+        )
+      : '';
+    return '<section class="decision" data-kind="cookies">' + readEdition(doc) + withdraw + '</section>';
+  }
   const [label, positive] = decisionLabels[doc.kind];
   const confirmed = doc.status === positive;
   const status = doc.status
@@ -88,23 +95,9 @@ function decisionPanel(doc, first) {
     control = btn(doc.kind === 'portrait' ? 'Отозвать и удалить фото' : 'Отозвать согласие', () =>
       decide({ [doc.kind]: changeFor(doc, 'revoked') }),
     );
-  } else if (!confirmed && !doc.required) {
-    if (first) {
-      control = select(
-        doc.kind,
-        label,
-        [
-          ['', 'Без согласия'],
-          ['declined', 'Отказываюсь'],
-          ['granted', 'Разрешаю'],
-        ],
-        '',
-        true,
-      );
-    } else {
-      control = btn(label, () => decide({ [doc.kind]: changeFor(doc, positive) }));
-      if (!doc.status) control += btn('Отказаться', () => decide({ [doc.kind]: changeFor(doc, 'declined') }));
-    }
+  } else if (doc.kind === 'optional_cookies') {
+    control = btn(label, () => decide({ [doc.kind]: changeFor(doc, positive) }));
+    if (!doc.status) control += btn('Отказаться', () => decide({ [doc.kind]: changeFor(doc, 'declined') }));
   }
   return (
     '<section class="decision stack" data-kind="' +
@@ -120,29 +113,18 @@ function decisionPanel(doc, first) {
   );
 }
 function gate() {
-  const docs = Object.values(data.pending);
+  const docs = Object.values(data.pending).filter((d) => d.required);
   const body = !docs.length
     ? awaitingApproval + btn('Обновить', () => refresh())
-    : '<small>Открой каждый документ по названию. Для входа нужны три подтверждения.</small>' +
+    : '<small>Нажми на название, чтобы прочитать документ.</small>' +
       form(
-        docs
-          .filter((d) => d.required)
-          .map((d) => decisionPanel(d, true))
-          .join('') +
-          details(
-            'По желанию · cookies и фото',
-            '<small>Без согласия отключены. Выбор можно изменить в профиле.</small>' +
-              docs
-                .filter((d) => !d.required)
-                .map((d) => decisionPanel(d, true))
-                .join(''),
-          ),
+        docs.map((d) => decisionPanel(d, true)).join('') +
+          readEdition(data.pending.cookies),
         'Подтвердить и продолжить',
         (f) => {
           const changes = {};
           for (const d of docs) {
-            const status = d.required ? f[d.kind] && decisionLabels[d.kind][1] : f[d.kind];
-            if (status && status !== d.status) changes[d.kind] = changeFor(d, status);
+            if (f[d.kind]) changes[d.kind] = changeFor(d, decisionLabels[d.kind][1]);
           }
           return decide(changes);
         },
@@ -163,34 +145,44 @@ function gate() {
   heading.tabIndex = -1;
   heading.focus();
 }
+async function addPortrait() {
+  const { portrait } = await api('agreements');
+  const ask = portrait.status !== 'granted';
+  sheet(
+    data.avatar ? 'Заменить фото' : 'Добавить фото',
+    form(
+      (ask
+        ? readEdition(portrait) + tick('portrait', decisionLabels.portrait[0], false, true)
+        : '') +
+        input('portraitFile', 'Фото профиля', 'file', '', false, 'accept="image/jpeg,image/png,image/webp"'),
+      'Сохранить фото',
+      async (f) => {
+        if (ask && !f.portrait) throw Error('Для добавления фото нужно согласие.');
+        await api('avatar', f.portraitFile, undefined, ask ? portrait.revision : undefined);
+        await refresh();
+      },
+    ) +
+      (ask
+        ? btn('Отказаться', () =>
+            portrait.status === 'declined'
+              ? dialog.close()
+              : decide({ portrait: changeFor(portrait, 'declined') }),
+          )
+        : ''),
+  );
+}
 function avatarControl() {
   const face = data.avatar ? '<img src="/api/avatar" alt="Моя фотография">' : icon('UserRound', 34);
   return (
     '<div class="avatar">' +
     face +
     '</div>' +
-    (!data.portrait
-      ? '<small>Стандартная аватарка. Использование фото можно разрешить в разделе «Документы и соглашения».</small>'
-      : form(
-          input(
-            'portraitFile',
-            'Фото профиля',
-            'file',
-            '',
-            false,
-            'accept="image/jpeg,image/png,image/webp"',
-          ),
-          data.avatar ? 'Заменить фото' : 'Сохранить фото',
-          async (f) => {
-            await api('avatar', f.portraitFile);
-            await refresh();
-          },
-        ) +
-        (data.avatar
-          ? btn('Удалить фото', async () => {
-              await api('avatar', new File([], 'empty'));
-              await refresh();
-            })
-          : ''))
+    btn(data.avatar ? 'Заменить фото' : 'Добавить фото', addPortrait) +
+    (data.avatar
+      ? btn('Удалить фото', async () => {
+          await api('avatar', new File([], 'empty'));
+          await refresh();
+        })
+      : '')
   );
 }

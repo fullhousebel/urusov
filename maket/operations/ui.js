@@ -107,11 +107,12 @@ function sheet(label, body) {
   if (!dialog.open) dialog.showModal();
   el('.sheet-body').scrollTop = 0;
 }
-async function api(path, args, nonce) {
+async function api(path, args, nonce, portraitConsent) {
   const post = args !== undefined,
     raw = args instanceof File;
   const headers = { 'X-Urusov': '1', 'X-Urusov-Build': appBuild };
   if (post && !raw) headers['Content-Type'] = 'application/json';
+  if (portraitConsent) headers['X-Urusov-Portrait-Consent'] = portraitConsent;
   if (nonce) headers['Idempotency-Key'] = nonce;
   const r = await fetch('/api/' + path, {
     method: post ? 'POST' : 'GET',
@@ -127,7 +128,7 @@ async function api(path, args, nonce) {
       scope = market = '';
       render();
     }
-    if (r.status === 428 || (r.status === 409 && path === 'agreements')) await refresh();
+    if (r.status === 428 || (r.status === 409 && (path === 'agreements' || path === 'avatar'))) await refresh();
     throw Error(out.error || 'Обнови данные');
   }
   return out;
