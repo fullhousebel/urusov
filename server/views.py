@@ -32,9 +32,18 @@ def size_group(w: Work, position: Id, name: Text | None):
 
 
 def catalogue(w):
+    bindings = defaultdict(dict)
+    if w.lead:
+        for uid, market, seller in w.db.execute(
+            "SELECT uid,market,seller FROM shop_bindings"
+        ):
+            bindings[uid][market] = seller
     for p in w.people.values():
         if w.lead:
-            yield {k: v for k, v in p.items() if k != "consent"}
+            yield dict(
+                {k: v for k, v in p.items() if k != "consent"},
+                storeIds=bindings[p["id"]],
+            )
         elif p["enabled"] and not p["temporary"]:
             yield dict(
                 id=p["id"],
@@ -292,7 +301,7 @@ def snapshot(w):
             journal=[
                 dict(r)
                 for r in w.db.execute(
-                    "SELECT uid,stamp,action,target,details FROM journal WHERE action IN ('invite','access','share','reset','revoke_sessions') ORDER BY seq DESC LIMIT 200"
+                    "SELECT uid,stamp,action,target,details FROM journal WHERE action IN ('invite','access','share','reset','revoke_sessions','password_recovered','login_changed','password_changed','setup') ORDER BY seq DESC LIMIT 200"
                 )
             ],
         )

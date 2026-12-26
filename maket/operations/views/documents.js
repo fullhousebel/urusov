@@ -25,12 +25,12 @@ function readEdition(doc) {
 }
 function documentLink() {
   return btn(documentTitle, async () => {
-    const docs = Object.values(await api(data ? 'agreements' : 'documents'));
+    const docs = Object.values(await api(data && !data.setup ? 'agreements' : 'documents'));
     sheet(
       documentTitle,
       !docs.length
         ? awaitingApproval
-        : docs.map((doc) => (data ? decisionPanel(doc, false) : readEdition(doc))).join(''),
+        : docs.map((doc) => (data && !data.setup ? decisionPanel(doc, false) : readEdition(doc))).join(''),
     );
   });
 }
@@ -95,42 +95,33 @@ function decisionPanel(doc, first) {
 }
 function gate() {
   const docs = Object.values(data.pending);
-  if (!docs.length)
-    return (
-      '<main>' +
-      title(documentTitle) +
-      card(awaitingApproval + btn('Обновить', () => refresh()) + logout()) +
-      '</main>'
-    );
-  return (
-    '<main>' +
-    title(documentTitle) +
-    card(
-      '<p>Нажми на название, чтобы прочитать документ. Для входа нужны только обязательные подтверждения.</p>' +
-        form(
+  const body = !docs.length
+    ? awaitingApproval + btn('Обновить', () => refresh())
+    : '<p>Нажми на название, чтобы прочитать документ. Для входа нужны только обязательные подтверждения.</p>' +
+      form(
+        docs
+          .filter((d) => d.required)
+          .map((d) => decisionPanel(d, true))
+          .join('') +
+          '<h2>По желанию</h2><small>Без разрешения необязательные cookies и фото отключены. Выбор можно изменить в профиле.</small>' +
           docs
-            .filter((d) => d.required)
+            .filter((d) => !d.required)
             .map((d) => decisionPanel(d, true))
-            .join('') +
-            '<h2>По желанию</h2><small>Без разрешения необязательные cookies и фото отключены. Выбор можно изменить в профиле.</small>' +
-            docs
-              .filter((d) => !d.required)
-              .map((d) => decisionPanel(d, true))
-              .join(''),
-          'Подтвердить и продолжить',
-          (f) => {
-            const changes = {};
-            for (const d of docs) {
-              const status = d.required ? f[d.kind] && decisionLabels[d.kind][1] : f[d.kind];
-              if (status && status !== d.status) changes[d.kind] = changeFor(d, status);
-            }
-            return decide(changes);
-          },
-        ) +
-        logout(),
-    ) +
-    '</main>'
-  );
+            .join(''),
+        'Подтвердить и продолжить',
+        (f) => {
+          const changes = {};
+          for (const d of docs) {
+            const status = d.required ? f[d.kind] && decisionLabels[d.kind][1] : f[d.kind];
+            if (status && status !== d.status) changes[d.kind] = changeFor(d, status);
+          }
+          return decide(changes);
+        },
+      );
+  sheet(documentTitle, body + op('Выйти из аккаунта', 'logout', {}));
+  dialog.querySelector('.sheet-head button').remove();
+  dialog.querySelector('h2').id = 'legal-title';
+  dialog.setAttribute('aria-labelledby', 'legal-title');
 }
 function avatarControl() {
   const face = data.avatar ? '<img src="/api/avatar" alt="Моя фотография">' : icon('UserRound', 34);

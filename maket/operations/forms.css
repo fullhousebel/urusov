@@ -123,3 +123,59 @@ form .cta {
   margin: auto;
   width: calc(100% - 24px);
 }
+.secret-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.secret-field > div {
+  position: relative;
+}
+.secret-field input {
+  width: 100%;
+  padding-right: 50px;
+}
+.secret-field button {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  color: var(--highlight);
+}
+.secret-field button[aria-pressed="true"]::after {
+  content: '';
+  position: absolute;
+  width: 22px;
+  height: 2px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+.issued-value {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  gap: 8px;
+  align-items: center;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--recess);
+}
+.issued-value code {
+  display: block;
+  margin-top: 5px;
+  font: 600 15px/1.45 monospace;
+  -webkit-user-select: all;
+}
+.issued-value .circle {
+  width: 44px;
+  height: 44px;
+}
+#copy-status:empty {
+  display: none;
+}
+.store-choice .row {
+  min-height: 44px;
+}
+.store-choice:not(:has(input:checked)) .live-field {
+  display: none;
+}

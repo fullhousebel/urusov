@@ -26,9 +26,15 @@ def run(origin, first):
         )
         errors = []
 
+        reverse = os.getenv("URUSOV_MOBILE_LEAD") == "1"
+
         def session(width):
-            page = browser.new_page(viewport=dict(width=width, height=820))
-            page.set_default_timeout(12000)
+            device = "iPhone 13" if reverse else "Pixel 5"
+            options = dict(pw.devices[device]) if width < 600 else {}
+            options.pop("default_browser_type", None)
+            options["viewport"] = dict(width=width, height=820)
+            page = browser.new_page(**options)
+            page.set_default_timeout(20000)
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.on(
                 "response",
@@ -48,10 +54,30 @@ def run(origin, first):
             for k, v in values.items():
                 page.locator(f'[name="{k}"]:visible').fill(str(v))
 
-        def login(page, login, pwd):
+        def new_login(page, login, pwd, personal):
             fill(page, login=login, password=pwd)
+            page.locator(".secret-field button").click()
+            assert page.locator("[name=password]").get_attribute("type") == "text"
+            page.locator(".secret-field button").click()
             click(page, "Войти")
-            page.locator("[name=terms]").wait_for()
+            page.locator("[name=surname]").wait_for()
+            assert page.locator("[name=Ozon]").count() == 0
+            assert page.locator(".secret-field button").count() == 2
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            permanent = secrets.token_urlsafe(18)
+            fill(
+                page,
+                login=personal,
+                name="Участник",
+                surname="Проверка",
+                password=permanent,
+                repeat=permanent,
+                phone="+70000000000",
+            )
+            click(page, "Активировать кабинет")
+            page.locator("dialog[open] [name=terms]").wait_for()
+            page.keyboard.press("Escape")
+            assert page.locator("dialog[open]").count() == 1
             assert page.locator("input:checked").count() == 0
             assert page.locator("input[type=checkbox]").count() == 3
             for kind in ("terms", "privacy", "personal"):
@@ -59,35 +85,69 @@ def run(origin, first):
             for kind in ("cookies", "portrait", "publication"):
                 page.select_option(f"[name={kind}]", "declined")
             click(page, "Подтвердить и продолжить")
-            page.locator("[name=surname]").wait_for()
-            permanent = secrets.token_urlsafe(18)
-            fill(
-                page,
-                name="Участник",
-                surname="Проверка",
-                password=permanent,
-                phone="+70000000000",
-            )
-            if login != "chief":
-                fill(page, Ozon="Проверка OZ", Wildberries="Проверка WB")
-            click(page, "Сохранить и войти")
             page.get_by_role("heading", name="Главная").wait_for()
-
             return permanent
 
-        a = session(1280)
-        permanent = login(a, "chief", first)
+        a = session(375 if reverse else 1280)
+        permanent = new_login(a, "issued-chief", first, "chief01")
         a.locator('[data-act="go:users"]').first.click()
         click(a, "Пригласить")
-        fill(a, login="user")
         a.select_option("[name=role]", "seller")
         for m in ["Ozon", "Wildberries"]:
             a.check(f"[name=use{m}]")
-        click(a, "Создать кабинет")
-        temporary = a.locator("code").inner_text()
+        fill(a, idOzon="123456")
+        click(a, "Создать приглашение")
+        temporary = a.locator("#issued-password").inner_text()
+        login = a.locator("#issued-login").inner_text()
+        a.evaluate(
+            "Object.defineProperty(navigator,'clipboard',{value:{writeText:async t=>{window.saved=t}}})"
+        )
+        click(a, "Скопировать логин")
+        assert a.evaluate("expected=>saved===expected", login)
+        click(a, "Скопировать одноразовый пароль")
+        assert a.evaluate("expected=>saved===expected", temporary)
+        click(a, "Скопировать оба")
+        assert a.evaluate(
+            "([l,p])=>saved.includes(l)&&saved.includes(p)", [login, temporary]
+        )
+        a.evaluate("delete window.saved")
         click(a, "Готово")
-        b = session(375)
-        login(b, "user", temporary)
+        a.locator("#issued-password").wait_for(state="detached")
+        b = session(1280 if reverse else 375)
+        seller_pass = new_login(b, login, temporary, "Магазин1")
+        click(b, "Профиль")
+        click(b, "Сменить логин")
+        fill(b, currentPassword=seller_pass, login="Пользователь2")
+        click(b, "Сохранить")
+        b.get_by_text("пользователь2", exact=True).wait_for()
+        click(b, "Сменить пароль")
+        assert b.locator("dialog .secret-field button").count() == 3
+        new_pass = secrets.token_urlsafe(16)
+        fill(b, currentPassword=seller_pass, password=new_pass, repeat=new_pass)
+        click(b, "Сохранить")
+        b.locator("dialog").wait_for(state="hidden")
+        click(b, "Выйти из аккаунта")
+        click(b, "Выйти")
+        fill(b, login="ПОЛЬЗОВАТЕЛЬ2", password=new_pass)
+        click(b, "Войти")
+        b.get_by_role("heading", name="Главная").wait_for()
+        a.reload()
+        a.locator('[data-act="go:users"]').first.click()
+        a.locator("button.item").filter(has_text="Селлер").first.click()
+        a.locator("dialog summary").filter(has_text="сбросить пароль").click()
+        click(a, "Выдать одноразовый пароль")
+        reset = a.locator("#issued-password").inner_text()
+        assert a.locator("#issued-login").inner_text() == "пользователь2"
+        click(a, "Готово")
+        b.reload()
+        fill(b, login="Пользователь2", password=reset)
+        click(b, "Войти")
+        b.locator("[name=repeat]").wait_for()
+        assert not b.locator("[name=surname]").count()
+        recovered = secrets.token_urlsafe(16)
+        fill(b, password=recovered, repeat=recovered)
+        click(b, "Сохранить пароль")
+        b.get_by_role("heading", name="Главная").wait_for()
         click(b, "Приём")
         click(b, "Новая поставка")
         fill(b, model="Модель", sku="арт", pieces=60, boxes=5)
@@ -179,7 +239,7 @@ def main():
             init()
             first = secrets.token_urlsafe(22)
             with transaction() as db:
-                bootstrap(db, "chief", first)
+                bootstrap(db, "issued-chief", first)
                 publish(db, bundle())
             sock.close()
             server = subprocess.Popen(

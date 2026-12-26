@@ -40,5 +40,9 @@ CREATE INDEX IF NOT EXISTS decisions_latest ON decisions(uid,edition,seq);
 CREATE TABLE IF NOT EXISTS avatars(
  uid TEXT PRIMARY KEY REFERENCES users(id), data BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS shop_bindings(
+ uid TEXT NOT NULL REFERENCES users(id), market TEXT NOT NULL, seller TEXT NOT NULL,
+ PRIMARY KEY(uid,market), UNIQUE(market,seller)
+);
 PRAGMA user_version=1;
 COMMIT;

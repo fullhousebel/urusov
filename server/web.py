@@ -149,7 +149,7 @@ def command(w, op, args, nonce):
     w.save(op, key, nonce, fingerprint)
     result = dict(id=key)
     if hasattr(w, "secret"):
-        result["temporary"] = w.secret
+        result.update(temporary=w.secret, login=w.issued_login)
     return result
 
 
@@ -193,6 +193,23 @@ def process(request, op, raw, secure):
             db.execute("DELETE FROM sessions WHERE digest=?", (auth.digest(token),))
             audit(db, w.me, now, "logout")
             return signed("")
+        if auth.setup_needed(w):
+            if not write and op == "state":
+                return JSONResponse(
+                    dict(
+                        setup=True,
+                        recovery=w.u["temporary"] == auth.RESETTING,
+                        me=dict(
+                            id=w.me,
+                            login=w.u["login"],
+                            profile=w.u["profile"]
+                            if w.u["temporary"] == auth.ACTIVATING
+                            else {},
+                        ),
+                    )
+                )
+            require(write and op == "setup", "Сначала заверши активацию")
+            return signed(auth.setup(w, args))
         if op == "agreements":
             if write:
                 documents.record(w, args)
@@ -218,10 +235,13 @@ def process(request, op, raw, secure):
                 ),
             )
             return JSONResponse(result)
-        if write and op == "setup":
-            require(auth.setup_needed(w))
-            return signed(auth.setup(w, args))
-        require(not auth.setup_needed(w), "Сначала заверши настройку")
+        if write and op == "credentials":
+            key = auth.credentials(
+                w, args, request.client.host if request.client else "local"
+            )
+            if not key:
+                return JSONResponse({"error": "Проверь текущий пароль"}, 403)
+            return signed(key)
         if op == "avatar":
             require(portrait, "Сначала разреши использование фото в профиле")
             if write:

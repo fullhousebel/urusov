@@ -1,57 +1,90 @@
-function entry() {
-  if (data?.pending) return gate();
-  const login = op(
-    'Войти',
+function loginField(label, personal = false) {
+  return input(
     'login',
-    {},
-    input('login', 'Логин', 'text', '', false, 'autocomplete="username"') +
-      input('password', 'Пароль', 'password', '', false, 'autocomplete="current-password"'),
-    (f) => f,
+    label,
+    'text',
+    '',
+    false,
+    'autocomplete="username" autocapitalize="none" spellcheck="false" autocorrect="off"' +
+      (personal ? ' minlength="6"' : ''),
   );
+}
+function passwordField(key, label, newPassword = false) {
+  const id = 'secret-' + key;
+  const toggle = bind((button) => {
+    const field = button.previousElementSibling;
+    const reveal = field.type === 'password';
+    field.type = reveal ? 'text' : 'password';
+    button.setAttribute('aria-pressed', String(reveal));
+    button.setAttribute('aria-label', reveal ? 'Скрыть пароль' : 'Показать пароль');
+  });
+  return `<div class="live-field secret-field"><label for="${id}">${label}</label>
+    <div><input id="${id}" type="password" name="${key}" required autocomplete="${newPassword ? 'new-password' : 'current-password'}" ${newPassword ? 'minlength="6"' : ''} autocapitalize="none" spellcheck="false" autocorrect="off">
+    <button type="button" aria-label="Показать пароль" aria-pressed="false" aria-controls="${id}" data-act="${toggle}">${icon('Eye', 20)}</button></div></div>`;
+}
+function passwordPair() {
+  return (
+    passwordField('password', 'Новый пароль · от 6 символов', true) +
+    passwordField('repeat', 'Повтори пароль', true)
+  );
+}
+function editCredentials(login) {
+  sheet(
+    login ? 'Смена логина' : 'Смена пароля',
+    op(
+      'Сохранить',
+      'credentials',
+      {},
+      passwordField('currentPassword', 'Текущий пароль') +
+        (login ? loginField('Новый логин · от 6 символов', true) : passwordPair()) +
+        '<small>После сохранения остальные сеансы завершатся.</small>',
+      (f) => f,
+    ),
+  );
+}
+function entry() {
   if (!data)
     return (
       '<main>' +
       title('УРУСОВ') +
       card(
-        login +
-          '<small>Вход по приглашению руководителя. Если забыл пароль, попроси новый временный пароль.</small>' +
+        op('Войти', 'login', {}, loginField('Логин') + passwordField('password', 'Пароль'), (f) => f) +
+          '<small>Вход по приглашению руководителя. Если забыл пароль, попроси новый одноразовый пароль.</small>' +
           documentLink(),
       ) +
       '</main>'
     );
-  const p = me().profile,
-    shops = Object.keys(me().shops);
+  const p = me().profile;
+  const activation =
+    loginField('Личный логин · от 6 символов', true) +
+    '<small>Кириллица или латиница. Можно добавить цифры, точку, дефис или подчёркивание. Регистр важен только для пароля.</small>' +
+    passwordPair() +
+    input('name', 'Имя', 'text', p.name, false, 'autocomplete="given-name"') +
+    input('surname', 'Фамилия', 'text', p.surname, false, 'autocomplete="family-name"') +
+    input('phone', 'Телефон с кодом страны', 'tel', p.phone, false, 'autocomplete="tel"') +
+    input(
+      'patronymic',
+      'Отчество · необязательно',
+      'text',
+      p.patronymic,
+      true,
+      'autocomplete="additional-name"',
+    ) +
+    input('email', 'Email · необязательно', 'email', p.email, true, 'autocomplete="email"');
   return (
     '<main>' +
-    title('Настройка кабинета') +
+    title(data.recovery ? 'Восстановление доступа' : 'Активация кабинета') +
     card(
-      op(
-        'Сохранить и войти',
-        'setup',
-        {},
-        (me().temporary
-          ? input(
-              'password',
-              'Новый пароль · от 12 символов',
-              'password',
-              '',
-              false,
-              'minlength="12" autocomplete="new-password"',
-            )
-          : '') +
-          input('name', 'Имя', 'text', p.name) +
-          input('surname', 'Фамилия', 'text', p.surname) +
-          input('phone', 'Телефон с кодом страны без пробелов', 'tel', p.phone) +
-          shops.map((m) => input(m, 'Магазин · ' + m, 'text', me().shops[m])).join('') +
-          documentLink(),
-        (f) => ({
-          password: f.password || '',
-          name: f.name,
-          surname: f.surname,
-          phone: f.phone,
-          shops: Object.fromEntries(shops.map((m) => [m, f[m]])),
-        }),
-      ) + logout(),
+      '<small>Одноразовый пароль уже использован. Заверши настройку в этом браузере.</small>' +
+        op(
+          data.recovery ? 'Сохранить пароль' : 'Активировать кабинет',
+          'setup',
+          {},
+          data.recovery ? pair('Логин', safe(me().login)) + passwordPair() : activation,
+          (f) => f,
+        ) +
+        documentLink() +
+        logout(),
     ) +
     '</main>'
   );
@@ -131,34 +164,84 @@ function invite() {
   sheet(
     'Пригласить',
     op(
-      'Создать кабинет',
+      'Создать приглашение',
       'invite',
       {},
-      input('login', 'Индивидуальный логин') +
-        select('role', 'Роль', Object.entries(roles).slice(1)) +
-        ['name', 'surname', 'phone']
-          .map((k, i) => input(k, ['Имя', 'Фамилия', 'Телефон'][i], 'text', '', true))
-          .join('') +
-        '<small>Селлеру нужна хотя бы одна площадка. Для фабрики оставь обе выключенными.</small>' +
+      select('role', 'Роль', Object.entries(roles).slice(1)) +
+        '<fieldset class="stack"><legend>Доступ к магазинам</legend>' +
         markets
-          .map((m) => tick('use' + m, m) + input(m, 'Магазин · можно заполнить при входе', 'text', '', true))
-          .join(''),
+          .map(
+            (m) =>
+              '<div class="store-choice">' +
+              tick('use' + m, m) +
+              input(
+                'id' + m,
+                m === 'Ozon' ? 'ID продавца Ozon · необязательно' : 'SID продавца WB · необязательно',
+                'text',
+                '',
+                true,
+                'autocomplete="off"',
+              ) +
+              '</div>',
+          )
+          .join('') +
+        '</fieldset>' +
+        '<small>Для селлера выбери хотя бы одну площадку. Для фабрики оставь обе выключенными. Название магазина появится после подключения API.</small>',
       (f) => ({
-        login: f.login,
         role: f.role,
-        name: f.name,
-        surname: f.surname,
-        phone: f.phone,
-        shops: Object.fromEntries(markets.filter((m) => f['use' + m]).map((m) => [m, f[m]])),
+        markets: markets.filter((m) => f['use' + m]),
+        storeIds: Object.fromEntries(
+          markets.filter((m) => f['use' + m] && f['id' + m]?.trim()).map((m) => [m, f['id' + m].trim()]),
+        ),
       }),
     ),
   );
+}
+async function copyIssued(button) {
+  const field = button.closest('.issued-value');
+  const login = el('#issued-login').textContent;
+  const password = el('#issued-password').textContent;
+  const text = field
+    ? field.querySelector('code').textContent
+    : `Логин: ${login}\nОдноразовый пароль: ${password}`;
+  try {
+    await navigator.clipboard.writeText(text);
+    el('#copy-status').textContent = 'Скопировано';
+  } catch {
+    const selection = getSelection();
+    selection.selectAllChildren(field?.querySelector('code') || el('#issued-values'));
+    el('#copy-status').textContent = 'Скопируй выделенный текст через меню устройства';
+  }
+}
+function issued(result) {
+  const line = (id, label, value) =>
+    `<div class="issued-value"><div><small>${label}</small><code id="issued-${id}">${safe(value)}</code></div>${round(bind(copyIssued), 'Copy', 'Скопировать ' + label.toLowerCase())}</div>`;
+  sheet(
+    'Данные для входа',
+    '<div id="issued-values" class="stack">' +
+      line('login', 'Логин', result.login) +
+      line('password', 'Одноразовый пароль', result.temporary) +
+      '</div>' +
+      '<small>Передай лично. Пароль действует до первого входа, максимум 48 часов. После закрытия окна его нельзя посмотреть снова.</small>' +
+      cta(bind(copyIssued), 'Скопировать оба', 'Copy') +
+      '<small id="copy-status" role="status"></small>' +
+      btn('Готово', () => dialog.close()),
+  );
+}
+function shopSummary(p) {
+  return Object.entries(p.shops)
+    .map(
+      ([m, name]) =>
+        m + (p.storeIds?.[m] ? ' · ' + p.storeIds[m] : '') + (name ? ' · ' + name : ' · ожидает подключения'),
+    )
+    .join(' / ');
 }
 function permissions(p) {
   sheet(
     safe(display(p)),
     pair('Логин', safe(p.login)) +
       pair('Роль', roles[p.role]) +
+      (shopSummary(p) ? pair('Магазины', safe(shopSummary(p))) : '') +
       pair('Телефон', safe(p.profile.phone || '—')) +
       op(
         'Сохранить права',
@@ -175,7 +258,8 @@ function permissions(p) {
       (p.enabled
         ? details(
             'Завершить сеансы и сбросить пароль',
-            op('Выдать новый временный пароль', 'reset', { target: p.id }),
+            '<small>Текущий пароль перестанет работать. Все открытые сеансы пользователя завершатся.</small>' +
+              op('Выдать одноразовый пароль', 'reset', { target: p.id }),
           )
         : ''),
   );
@@ -185,8 +269,7 @@ function directory() {
     .map((p) => {
       const label = safe(display(p)) + ' · ' + roles[p.role];
       const detail =
-        safe(Object.values(p.shops).join(' · ')) +
-        (p.enabled === 0 ? ' · доступ закрыт' : p.temporary ? ' · приглашён' : '');
+        safe(shopSummary(p)) + (p.enabled === 0 ? ' · доступ закрыт' : p.temporary ? ' · приглашён' : '');
       if (lead() && p.id !== me().id)
         return row(
           bind(() => permissions(p)),
@@ -274,8 +357,16 @@ function profile() {
         avatarControl() +
           pair('Имя', safe(display(me()))) +
           pair('Права', roles[me().role]) +
-          pair('Телефон', safe(me().profile.phone)),
+          pair('Телефон', safe(me().profile.phone || '—')) +
+          (me().profile.patronymic ? pair('Отчество', safe(me().profile.patronymic)) : '') +
+          (me().profile.email ? pair('Email', safe(me().profile.email)) : '') +
+          (shopSummary(me()) ? pair('Магазины', safe(shopSummary(me()))) : ''),
       ) +
+        card(
+          pair('Логин', safe(me().login)) +
+            btn('Сменить логин', () => editCredentials(true)) +
+            btn('Сменить пароль', () => editCredentials(false)),
+        ) +
         card(installControl() + documentLink()) +
         (!factory()
           ? panel(row('go:users', 'Users', 'Люди', 'Коллеги и магазины')) +

@@ -23,9 +23,14 @@ class Backup(unittest.TestCase):
         ):
             init()
             with transaction() as db:
-                bootstrap(db, "owner", secrets.token_urlsafe(16))
+                bootstrap(db, "owner1", secrets.token_urlsafe(16))
                 user = db.execute("select id from users").fetchone()[0]
                 session(db, user, 100)
+                db.execute(
+                    "INSERT INTO users (id,login,password,role,profile,shops,temporary) VALUES ('seller','recovery','unusable','seller','{}',?,4)",
+                    ('{"Ozon":"Склад"}',),
+                )
+                db.execute("INSERT INTO shop_bindings VALUES ('seller','Ozon','12345')")
                 documents.publish(db, bundle())
                 docs = documents.current(db, user)
                 documents.record(
@@ -70,7 +75,18 @@ class Backup(unittest.TestCase):
                 self.assertEqual(
                     db.execute("select count(*) from sessions").fetchone()[0], 0
                 )
-                self.assertEqual(db.execute("select id from users").fetchone()[0], user)
+                self.assertEqual(
+                    db.execute("select id from users where role='lead'").fetchone()[0],
+                    user,
+                )
+                self.assertEqual(
+                    tuple(
+                        db.execute(
+                            "SELECT temporary,seller FROM users JOIN shop_bindings ON uid=users.id"
+                        ).fetchone()
+                    ),
+                    (4, "12345"),
+                )
                 self.assertEqual(
                     db.execute("select data from photos").fetchone()[0], b"image"
                 )

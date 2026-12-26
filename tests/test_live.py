@@ -36,9 +36,9 @@ class Base(unittest.TestCase):
         init()
         self.secret = secrets.token_urlsafe(20)
         with transaction() as db:
-            bootstrap(db, "chief", self.secret)
+            bootstrap(db, "chief01", self.secret)
             self.lead = db.execute("select id from users").fetchone()[0]
-            db.execute("update users set temporary=0")
+            db.execute("update users set temporary=0,expires=NULL,login='chief'")
 
     def call(self, op, who=None, nonce=None, now=None, **args):
         with transaction() as db:
@@ -100,24 +100,28 @@ class Api(Base):
         self.post(a, "invite", 401)
         self.post(a, "login", login="chief", password=self.secret)
         accept(a)
-        self.post(a, "invite", 422, login="user", role="lead", shops={})
-        res = self.post(a, "invite", login="user", role="seller", shops={O: "", Z: ""})
+        self.post(a, "invite", 422, role="lead", markets=[])
+        res = self.post(a, "invite", role="seller", markets=[O, Z])
         token = res["temporary"]
-        self.post(b, "login", login="user", password=token)
-        accept(b)
+        self.post(b, "login", login=res["login"], password=token)
         self.assertNotIn("people", b.get("/api/state").json())
+        self.post(b, "agreements", 403)
         self.post(b, "payment", 403, market=O, amount=10)
+        password = secrets.token_urlsafe(18)
         setup = dict(
+            login="Участник",
             name="Имя",
             surname="Фамилия",
             phone="+70000000000",
-            shops={O: "Один", Z: "Два"},
-            password=secrets.token_urlsafe(18),
+            password=password,
+            repeat=password,
         )
-        self.post(b, "setup", 422, **dict(setup, shops={O: "Один"}))
+        self.post(b, "setup", 422, **dict(setup, shops={O: "Подмена"}))
         self.post(b, "setup", **setup)
-        self.assertEqual(b.get("/api/state").json()["me"]["shops"], setup["shops"])
-        self.post(b, "invite", 403, role="seller", login="guest", shops={O: "name"})
+        self.post(b, "payment", 428, market=O, amount=10)
+        accept(b)
+        self.assertEqual(b.get("/api/state").json()["me"]["shops"], {O: "", Z: ""})
+        self.post(b, "invite", 403, role="seller", markets=[O])
         self.post(b, "payment", 422, market=O, role="lead", amount=1)
         self.post(b, "payment", 422, market=O, amount=True)
         self.post(b, "payment", 422, market=O, amount=1, warehouse="other")
@@ -129,8 +133,8 @@ class Api(Base):
             403,
         )
         self.post(b, "logout")
-        self.post(b, "login", 401, login="user", password=token)
-        self.post(b, "login", login="user", password=setup["password"])
+        self.post(b, "login", 401, login=res["login"], password=token)
+        self.post(b, "login", login="уЧасТниК", password=setup["password"])
         self.assertFalse(b.get("/api/state").json()["setup"])
         self.post(a, "reset", target=res["id"])
         self.assertEqual(b.get("/api/state").status_code, 401)

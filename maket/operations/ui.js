@@ -58,7 +58,8 @@ const display = (p) =>
   'Участник';
 const nameOf = (id) => safe(display(who(id)));
 const shop = (id, m = market) => safe(who(id)?.shops[m] || display(who(id)));
-const shops = () => data.people.filter((p) => p.shops[market] && p.enabled !== 0 && !p.temporary);
+const shops = () =>
+  data.people.filter((p) => Object.hasOwn(p.shops, market) && p.enabled !== 0 && !p.temporary);
 const selected = (r) => r.market === market && (!scope || r.shop === scope);
 const dateTime = (t) =>
   new Date(t * 1000).toLocaleString('ru-RU', {
@@ -94,6 +95,7 @@ function op(label, endpoint, args, fields = '', build = () => ({})) {
   return form(fields, label, (f, node) => send(endpoint, { ...args, ...build(f, node) }, node));
 }
 function sheet(label, body) {
+  dialog.removeAttribute('aria-labelledby');
   dialog.innerHTML =
     '<div class="sheet-head line"><h2>' +
     label +
@@ -131,7 +133,7 @@ async function api(path, args, nonce) {
   return out;
 }
 async function send(path, args, node) {
-  const key = ['setup', 'login'].includes(path) ? path : JSON.stringify(args);
+  const key = ['setup', 'login', 'credentials'].includes(path) ? path : JSON.stringify(args);
   if (node.previous !== key) {
     node.nonce = crypto.randomUUID();
     node.previous = key;
@@ -145,23 +147,17 @@ async function send(path, args, node) {
     return;
   }
   if (path === 'setup' || path === 'login') page = 'home';
-  if (result.temporary) {
-    sheet(
-      'Временный пароль',
-      pair('Логин', safe(args.login || who(args.target)?.login)) +
-        '<code>' +
-        safe(result.temporary) +
-        '</code><small>Показывается один раз. Передай лично. Действует 48 часов.</small>' +
-        btn('Готово', () => refresh()),
-    );
-    return;
+  if (result.temporary) return issued(result);
+  if (result.repeated && ['invite', 'reset'].includes(path)) {
+    await refresh();
+    throw Error('Пароль уже выдавался. Если он не сохранился, выдай новый в разделе «Люди».');
   }
   await refresh();
 }
 async function refresh(next = page) {
   const previous = data?.me?.id;
   data = await api('state');
-  if (data.pending) {
+  if (data.pending || data.setup) {
     page = 'home';
     scope = market = '';
     render();
@@ -182,7 +178,10 @@ function render() {
   actions = [];
   if (!data || data.setup || data.pending) {
     document.documentElement.dataset.mp = 'entry';
-    app.innerHTML = entry();
+    if (data?.pending) {
+      app.innerHTML = '<main>' + title('УРУСОВ') + card(btn(documentTitle, gate)) + '</main>';
+      gate();
+    } else app.innerHTML = entry();
     return;
   }
   if (factory() && !['profile', 'factory'].includes(page)) page = 'factory';
@@ -213,12 +212,24 @@ async function run(fn, node) {
   } catch (e) {
     const alert = node?.isConnected && node.querySelector('[role=alert]');
     if (alert) alert.textContent = e.message;
-    else if (data || !app.innerHTML || node)
+    else if (data?.pending) {
+      const error = dialog.querySelector('[role=alert]');
+      if (error) error.textContent = e.message;
+    } else if (data || !app.innerHTML || node)
       sheet('Проверь данные', '<p>' + safe(e.message) + '</p>' + btn('Обновить', () => refresh()));
   } finally {
     busy = false;
   }
 }
+dialog.addEventListener('cancel', (e) => {
+  if (data?.pending) e.preventDefault();
+});
+dialog.addEventListener('close', () => {
+  if (dialog.open) return;
+  const wasIssued = !!el('#issued-values');
+  dialog.replaceChildren();
+  if (wasIssued) run(() => refresh());
+});
 document.addEventListener('submit', (e) => {
   e.preventDefault();
   const node = e.target;

@@ -25,12 +25,13 @@ def mobile(pw, browser, origin, password):
 
         page.goto(origin)
         click("Документы и соглашения")
+        page.locator("dialog summary").first.wait_for()
         assert page.locator("dialog summary").count() == 6
         page.locator("dialog summary").first.click()
         assert "<em>" in page.locator("dialog .edition").first.inner_text()
         assert page.locator("dialog .edition em").count() == 0
         click("Закрыть")
-        page.fill("[name=login]", "chief")
+        page.fill("[name=login]", "chief01")
         page.fill("[name=password]", password)
         click("Войти")
         click("Профиль")

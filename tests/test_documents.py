@@ -171,7 +171,7 @@ class Documents(Base):
     def test_existing_database(self):
         self.member()
         with transaction() as db:
-            for table in ("avatars", "decisions", "editions"):
+            for table in ("avatars", "decisions", "editions", "shop_bindings"):
                 db.execute("DROP TABLE " + table)
             db.execute("UPDATE users SET consent='legacy'")
             db.execute("INSERT INTO records VALUES('product','test','{}')")

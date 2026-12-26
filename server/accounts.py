@@ -2,8 +2,10 @@ import hashlib
 import re
 import secrets
 import time
+import unicodedata
 from typing import Literal
 
+from . import shop_names
 from .core import (
     FACTORY,
     MARKETS,
@@ -34,20 +36,36 @@ def digest(value):
     ).hexdigest()
 
 
-def login_name(value):
+# Keep the existing SQLite integer column. Both pending and redeemed states
+# stay truthy for the warehouse permission checks and legacy readers.
+INVITED, RECOVERY, ACTIVATING, RESETTING = 1, 2, 3, 4
+ACTIVE = 0
+
+
+def login_name(value, *, legacy=False):
+    check(isinstance(value, str))
+    name = unicodedata.normalize("NFC", value)
+    folded = name.casefold()
     check(
-        isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9._-]{3,48}", value),
-        "Логин от 3 до 48 знаков латиницей",
+        (3 if legacy else 6) <= len(name) <= 48
+        and len(folded) <= 48
+        and all(
+            c in "0123456789._-"
+            or (
+                c.isalpha()
+                and unicodedata.name(c, "").startswith(("CYRILLIC ", "LATIN "))
+            )
+            for c in name + folded
+        ),
+        "Логин от 6 до 48 знаков. Кириллица, латиница, цифры, точка, дефис или подчёркивание",
     )
-    return value.lower()
+    return folded
 
 
 def password_hash(password, salt=None):
     check(
-        isinstance(password, str)
-        and 12 <= len(password) <= 128
-        and len(password.strip()) >= 12,
-        "Пароль от 12 до 128 символов",
+        isinstance(password, str) and 6 <= len(password) <= 128,
+        "Пароль от 6 до 128 символов",
     )
     salt = salt or secrets.token_hex(16)
     key = hashlib.scrypt(
@@ -69,12 +87,40 @@ def bootstrap(db, login, password):
     conflict(
         not db.execute("SELECT 1 FROM users").fetchone(), "Первый кабинет уже настроен"
     )
-    ident = uid()
-    db.execute(
-        "INSERT INTO users(id,login,password,role,profile,shops) VALUES(?,?,?,'lead',?,'{}')",
-        (ident, login_name(login), password_hash(password), dump({"name": "Таулан"})),
+    check(
+        isinstance(password, str) and len(password.strip()) >= 12,
+        "Первичный пароль от 12 символов",
     )
-    audit(db, ident, int(time.time()), "bootstrap", ident)
+    ident = uid()
+    now = int(time.time())
+    db.execute(
+        "INSERT INTO users(id,login,password,role,profile,shops,expires) VALUES(?,?,?,'lead',?,'{}',?)",
+        (
+            ident,
+            login_name(login),
+            password_hash(password),
+            dump({"name": "Таулан"}),
+            now + TEMP,
+        ),
+    )
+    audit(db, ident, now, "bootstrap", ident)
+
+
+def reissue_owner(db, password):
+    # Local console only, never reset an activated leader.
+    row = db.execute("SELECT id,temporary FROM users WHERE role='lead'").fetchone()
+    require(
+        row and row["temporary"] in (INVITED, ACTIVATING),
+        "Нет незавершённой активации руководителя",
+    )
+    check(len(password.strip()) >= 12, "Первичный пароль от 12 символов")
+    now = int(time.time())
+    db.execute(
+        "UPDATE users SET password=?,temporary=?,expires=? WHERE id=?",
+        (password_hash(password), INVITED, now + TEMP, row["id"]),
+    )
+    db.execute("DELETE FROM sessions WHERE uid=?", (row["id"],))
+    audit(db, row["id"], now, "reissue_owner")
 
 
 def session(db, ident, now):
@@ -84,10 +130,8 @@ def session(db, ident, now):
     return token
 
 
-def authenticate(db, data, ip, now):
-    check(set(data) == {"login", "password"})
-    login = login_name(data["login"])
-    password = data["password"]
+def verify(db, row, login, password, ip, now):
+    # Both login and in-session reauthentication must commit failed attempts.
     check(isinstance(password, str) and len(password) <= 128)
     db.execute("DELETE FROM failures WHERE stamp<?", (now - 900,))
     for key, limit in [(digest(login), 8), ("ip" + digest(ip), 50)]:
@@ -99,121 +143,193 @@ def authenticate(db, data, ip, now):
             "Слишком много попыток. Повтори через 15 минут",
             429,
         )
-    row = db.execute("SELECT * FROM users WHERE login=?", (login,)).fetchone()
     valid = matches(
-        password if len(password.strip()) >= 12 else "invalid-passphrase",
+        password if len(password) >= 6 else "invalid-passphrase",
         row["password"] if row else "00" * 16 + ":" + "00" * 64,
     )
     if not (
         valid
-        and len(password.strip()) >= 12
+        and len(password) >= 6
         and row
         and row["enabled"]
+        and row["temporary"] in (ACTIVE, INVITED, RECOVERY)
         and (not row["expires"] or row["expires"] > now)
     ):
         db.executemany(
             "INSERT INTO failures VALUES(?,?)",
             [(digest(login), now), ("ip" + digest(ip), now)],
         )
-        return None
+        return False
     db.execute("DELETE FROM failures WHERE subject=?", (digest(login),))
+    return True
+
+
+def authenticate(db, data, ip, now):
+    check(set(data) == {"login", "password"})
+    login = login_name(data["login"], legacy=True)
+    row = db.execute("SELECT * FROM users WHERE login=?", (login,)).fetchone()
+    if not verify(db, row, login, data["password"], ip, now):
+        return None
+    if row["temporary"]:
+        # Old releases used temporary=1 for both invitations and resets.
+        previous = db.execute(
+            "SELECT 1 FROM journal WHERE uid=? AND action='setup' LIMIT 1", (row["id"],)
+        ).fetchone()
+        state = RESETTING if row["temporary"] == RECOVERY or previous else ACTIVATING
+        db.execute("UPDATE users SET temporary=? WHERE id=?", (state, row["id"]))
+        db.execute("DELETE FROM sessions WHERE uid=?", (row["id"],))
     audit(db, row["id"], now, "login")
     return session(db, row["id"], now)
 
 
 def current(db, token, now):
     row = db.execute(
-        """SELECT id FROM sessions JOIN users ON users.id=sessions.uid
+        """SELECT id,temporary FROM sessions JOIN users ON users.id=sessions.uid
   WHERE digest=? AND sessions.expires>? AND enabled AND (users.expires IS NULL OR users.expires>?)""",
         (digest(token), now, now),
     ).fetchone()
-    require(row, "Войди в кабинет", 401)
+    require(
+        row and row["temporary"] in (ACTIVE, ACTIVATING, RESETTING),
+        "Войди в кабинет",
+        401,
+    )
     return Work(db, row[0], now)
 
 
 def setup_needed(w):
-    return w.u["temporary"]
+    return w.u["temporary"] != ACTIVE
 
 
-def setup(w, data):
-    check(set(data) == {"name", "surname", "phone", "shops", "password"})
-    for key in ("name", "surname"):
-        v = data[key]
-        check(
-            isinstance(v, str) and 1 <= len(v.strip()) <= 60 and v.strip()[0].isalpha(),
-            "Проверь имя и фамилию",
-        )
-    check(
-        isinstance(data["phone"], str) and re.fullmatch(r"\+?\d{10,15}", data["phone"]),
-        "Введи телефон с кодом страны без пробелов",
+def personal_login(w, value):
+    login = login_name(value)
+    check(login != w.u["login"], "Укажи новый логин")
+    conflict(
+        not w.db.execute("SELECT 1 FROM users WHERE login=?", (login,)).fetchone(),
+        "Логин уже занят",
     )
-    shops = data["shops"]
+    return login
+
+
+def personal_password(w, data):
+    password = data["password"]
     check(
-        isinstance(shops, dict)
-        and set(shops) == set(w.u["shops"])
-        and all(
-            isinstance(v, str) and 0 < len(v.strip()) <= 80 for v in shops.values()
-        ),
-        "Нужны названия подключённых магазинов",
+        isinstance(password, str) and 6 <= len(password) <= 128,
+        "Пароль от 6 до 128 символов",
     )
-    profile = {k: data[k].strip() for k in ("name", "surname", "phone")}
+    check(password == data["repeat"], "Пароли не совпадают")
     old = w.db.execute("SELECT password FROM users WHERE id=?", (w.me,)).fetchone()[0]
-    new = old
-    if w.u["temporary"]:
-        new = password_hash(data["password"])
-        check(not matches(data["password"], old), "Задай новый пароль")
-    w.db.execute(
-        "UPDATE users SET password=?,temporary=0,expires=NULL,profile=?,shops=? WHERE id=?",
-        (new, dump(profile), dump(shops), w.me),
-    )
+    check(not matches(password, old), "Задай другой пароль")
+    return password_hash(password)
+
+
+def rotate(w, action):
     w.db.execute("DELETE FROM sessions WHERE uid=?", (w.me,))
-    audit(w.db, w.me, w.now, "setup", w.me)
+    audit(w.db, w.me, w.now, action, w.me)
     return session(w.db, w.me, w.now)
 
 
-def temporary(w):
-    temp = secrets.token_urlsafe(15)
-    w.secret = temp
-    return password_hash(temp)
+def setup(w, data):
+    if w.u["temporary"] == RESETTING:
+        check(set(data) == {"password", "repeat"})
+        w.db.execute(
+            "UPDATE users SET password=?,temporary=0,expires=NULL WHERE id=?",
+            (personal_password(w, data), w.me),
+        )
+        return rotate(w, "password_recovered")
+    require(w.u["temporary"] == ACTIVATING)
+    required = {"login", "name", "surname", "phone", "password", "repeat"}
+    check(required <= data.keys() <= required | {"patronymic", "email"})
+    login = personal_login(w, data["login"])
+    fields = ("name", "surname", "phone", "patronymic", "email")
+    check(all(isinstance(data.get(k, ""), str) for k in fields))
+    profile = {k: data.get(k, "").strip() for k in fields}
+    for key in ("name", "surname", "patronymic"):
+        v = profile[key]
+        if key == "patronymic" and not v:
+            continue
+        check(
+            1 <= len(v) <= 60 and v[0].isalpha() and v.isprintable(),
+            "Проверь имя, фамилию и отчество",
+        )
+    phone = re.sub(r"[ ()-]", "", profile["phone"])
+    check(re.fullmatch(r"\+?[0-9]{10,15}", phone), "Введи телефон с кодом страны")
+    profile["phone"] = phone
+    email = profile["email"]
+    check(
+        not email
+        or (
+            len(email) <= 254
+            and re.fullmatch(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+", email)
+        ),
+        "Проверь email",
+    )
+    w.db.execute(
+        "UPDATE users SET login=?,password=?,temporary=0,expires=NULL,profile=? WHERE id=?",
+        (login, personal_password(w, data), dump(profile), w.me),
+    )
+    return rotate(w, "setup")
+
+
+def credentials(w, data, ip):
+    check(
+        set(data)
+        in ({"currentPassword", "login"}, {"currentPassword", "password", "repeat"})
+    )
+    row = w.db.execute("SELECT * FROM users WHERE id=?", (w.me,)).fetchone()
+    if not verify(w.db, row, row["login"], data["currentPassword"], ip, w.now):
+        return None
+    if "login" in data:
+        w.db.execute(
+            "UPDATE users SET login=? WHERE id=?",
+            (personal_login(w, data["login"]), w.me),
+        )
+        return rotate(w, "login_changed")
+    w.db.execute(
+        "UPDATE users SET password=? WHERE id=?", (personal_password(w, data), w.me)
+    )
+    return rotate(w, "password_changed")
+
+
+def temporary(w, login):
+    w.secret = secrets.token_urlsafe(18)
+    w.issued_login = login
+    return password_hash(w.secret)
 
 
 @action
 def invite(
     w: Work,
-    login: Text,
     role: Role,
-    shops: dict[Market, str],
-    name: Note = "",
-    surname: Note = "",
-    phone: Note = "",
+    markets: list[Market],
+    storeIds: dict[Market, str] | None = None,
 ):
     require(w.lead)
-    login = login_name(login)
     check(
-        (role != "seller" or shops)
-        and (role not in FACTORY or not shops)
-        and all(len(s) <= 80 for s in shops.values()),
+        (role != "seller" or markets)
+        and (role not in FACTORY or not markets)
+        and len(set(markets)) == len(markets),
         "Проверь площадки и роль",
     )
-    check(max(len(name), len(surname)) <= 60 and len(phone) <= 16)
-    conflict(
-        not w.db.execute("SELECT 1 FROM users WHERE login=?", (login,)).fetchone(),
-        "Логин уже занят",
-    )
+    while True:
+        login = "u-" + secrets.token_hex(6)
+        if not w.db.execute("SELECT 1 FROM users WHERE login=?", (login,)).fetchone():
+            break
     ident = uid()
     w.db.execute(
-        "INSERT INTO users(id,login,password,role,profile,shops,expires) VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO users(id,login,password,role,profile,shops,expires) VALUES (?,?,?,?,'{}',?,?)",
         (
             ident,
             login,
-            temporary(w),
+            temporary(w, login),
             role,
-            dump(dict(name=name, surname=surname, phone=phone)),
-            dump(shops),
+            dump(dict.fromkeys(markets, "")),
             w.now + TEMP,
         ),
     )
-    w.details = dict(role=role, markets=list(shops))
+    for market, seller in (storeIds or {}).items():
+        check(market in markets, "Отметь площадку для каждого магазина")
+        shop_names.bind(w.db, ident, market, seller)
+    w.details = dict(role=role, markets=markets)
     return ident
 
 
@@ -237,8 +353,13 @@ def reset(w: Work, target: Id):
     require(w.lead and w.me != target)
     p = w.member(target)
     w.db.execute(
-        "UPDATE users SET password=?,temporary=1,expires=? WHERE id=?",
-        (temporary(w), w.now + TEMP, target),
+        "UPDATE users SET password=?,temporary=?,expires=? WHERE id=?",
+        (
+            temporary(w, p["login"]),
+            INVITED if p["temporary"] in (INVITED, ACTIVATING) else RECOVERY,
+            w.now + TEMP,
+            target,
+        ),
     )
     w.db.execute("DELETE FROM sessions WHERE uid=?", (target,))
     w.db.execute("DELETE FROM failures WHERE subject=?", (digest(p["login"]),))
