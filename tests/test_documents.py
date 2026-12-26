@@ -200,12 +200,36 @@ class Documents(Base):
         manifest = r.json()
         self.assertEqual(manifest["display"], "standalone")
         self.assertEqual({manifest[k] for k in ("start_url", "scope", "id")}, {base})
+        self.assertEqual(manifest["short_name"], "URUSOV")
+        self.assertEqual(
+            {(icon["sizes"], icon["purpose"]) for icon in manifest["icons"]},
+            {("192x192", "any"), ("512x512", "any"), ("512x512", "maskable")},
+        )
+        html = c.get(base).text
+        self.assertIn(
+            'rel="apple-touch-icon" sizes="180x180" href="media/touch-180.png"', html
+        )
+        self.assertIn('rel="icon" href="media/emblem.png"', html)
         for icon in manifest["icons"] + [
-            dict(src="media/touch-180.png", sizes="180x180")
+            dict(src="media/touch-180.png", sizes="180x180"),
+            dict(src="media/emblem.png", sizes="512x512"),
         ]:
-            with Image.open(io.BytesIO(c.get(base + icon["src"]).content)) as im:
+            response = c.get(base + icon["src"])
+            self.assertEqual(response.headers["content-type"], "image/png")
+            with Image.open(io.BytesIO(response.content)) as im:
+                im.load()
                 self.assertEqual(icon["sizes"], f"{im.width}x{im.height}")
                 self.assertEqual(im.mode, "RGB")
+                if icon.get("purpose") == "maskable":
+                    # The light silhouette must survive every Android icon mask.
+                    diameter = im.width
+                    radius_squared = max(
+                        (x + 0.5 - diameter / 2) ** 2 + (y + 0.5 - diameter / 2) ** 2
+                        for y in range(diameter)
+                        for x in range(diameter)
+                        if min(im.getpixel((x, y))) >= 180
+                    )
+                    self.assertLessEqual(radius_squared, (diameter * 0.4) ** 2)
         self.assertIn(c.get("/api/build").json()["build"], c.get(base).text)
         for path in (base, base + "sw.js", "/api/state", "/api/agreements"):
             self.assertEqual(c.get(path).headers["cache-control"], "no-store")
