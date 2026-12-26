@@ -108,7 +108,7 @@ function sheet(label, body) {
 async function api(path, args, nonce) {
   const post = args !== undefined,
     raw = args instanceof File;
-  const headers = { 'X-Urusov': '1' };
+  const headers = { 'X-Urusov': '1', 'X-Urusov-Build': appBuild };
   if (post && !raw) headers['Content-Type'] = 'application/json';
   if (nonce) headers['Idempotency-Key'] = nonce;
   const r = await fetch('/api/' + path, {
@@ -125,6 +125,7 @@ async function api(path, args, nonce) {
       scope = market = '';
       render();
     }
+    if (r.status === 428 || (r.status === 409 && path === 'agreements')) await refresh();
     throw Error(out.error || 'Обнови данные');
   }
   return out;
@@ -158,8 +159,14 @@ async function send(path, args, node) {
   await refresh();
 }
 async function refresh(next = page) {
-  const previous = data?.me.id;
+  const previous = data?.me?.id;
   data = await api('state');
+  if (data.pending) {
+    page = 'home';
+    scope = market = '';
+    render();
+    return;
+  }
   if (data.me.id !== previous) {
     market = '';
     scope = '';
@@ -173,7 +180,7 @@ function render() {
   dialog.close();
   dialog.innerHTML = '';
   actions = [];
-  if (!data || data.setup) {
+  if (!data || data.setup || data.pending) {
     document.documentElement.dataset.mp = 'entry';
     app.innerHTML = entry();
     return;
@@ -206,7 +213,7 @@ async function run(fn, node) {
   } catch (e) {
     const alert = node?.isConnected && node.querySelector('[role=alert]');
     if (alert) alert.textContent = e.message;
-    else if (data || !app.innerHTML)
+    else if (data || !app.innerHTML || node)
       sheet('Проверь данные', '<p>' + safe(e.message) + '</p>' + btn('Обновить', () => refresh()));
   } finally {
     busy = false;
@@ -231,7 +238,30 @@ document.addEventListener('click', (e) => {
     if (act === 'close') dialog.close();
   });
 });
+// Never restore a previous user's screen through browser back/forward navigation.
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) location.reload();
+});
+window.addEventListener('pagehide', (event) => {
+  if (!event.persisted) return;
+  data = null;
+  actions = [];
+  dialog.close();
+  dialog.replaceChildren();
+  app.replaceChildren();
+});
+document.addEventListener('input', (event) => {
+  if (event.target.form) event.target.form.dataset.dirty = '1';
+});
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && data && !dialog.open && !el('form:focus-within')) run(() => refresh());
+  if (
+    !document.hidden &&
+    data &&
+    !data.pending &&
+    !data.setup &&
+    !dialog.open &&
+    !el('form:focus-within, form[data-dirty]')
+  )
+    run(() => refresh());
 });
 run(() => refresh());

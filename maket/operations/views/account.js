@@ -1,4 +1,5 @@
 function entry() {
+  if (data?.pending) return gate();
   const login = op(
     'Войти',
     'login',
@@ -13,7 +14,8 @@ function entry() {
       title('УРУСОВ') +
       card(
         login +
-          '<small>Вход по приглашению руководителя. Если забыл пароль, попроси новый временный пароль.</small>',
+          '<small>Вход по приглашению руководителя. Если забыл пароль, попроси новый временный пароль.</small>' +
+          documentLink(),
       ) +
       '</main>'
     );
@@ -41,13 +43,12 @@ function entry() {
           input('surname', 'Фамилия', 'text', p.surname) +
           input('phone', 'Телефон с кодом страны без пробелов', 'tel', p.phone) +
           shops.map((m) => input(m, 'Магазин · ' + m, 'text', me().shops[m])).join('') +
-          (data.policy[0] ? tick('consent', safe(data.policy[0]), false, true) : ''),
+          documentLink(),
         (f) => ({
           password: f.password || '',
           name: f.name,
           surname: f.surname,
           phone: f.phone,
-          consent: f.consent ? data.policy[1] : '',
           shops: Object.fromEntries(shops.map((m) => [m, f[m]])),
         }),
       ) + logout(),
@@ -270,10 +271,12 @@ function profile() {
     title('Профиль') +
     stack(
       card(
-        pair('Имя', safe(display(me()))) +
+        avatarControl() +
+          pair('Имя', safe(display(me()))) +
           pair('Права', roles[me().role]) +
           pair('Телефон', safe(me().profile.phone)),
       ) +
+        card(installControl() + documentLink()) +
         (!factory()
           ? panel(row('go:users', 'Users', 'Люди', 'Коллеги и магазины')) +
             cta('go:hub', 'К выбору площадки') +

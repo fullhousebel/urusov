@@ -13,6 +13,9 @@ from playwright.sync_api import sync_playwright
 
 from server.accounts import bootstrap
 from server.core import init, transaction
+from server.documents import publish
+from tests.legal_fixture import bundle
+from tests.mobile import mobile
 
 
 def run(origin, first):
@@ -48,12 +51,21 @@ def run(origin, first):
         def login(page, login, pwd):
             fill(page, login=login, password=pwd)
             click(page, "Войти")
+            page.locator("[name=terms]").wait_for()
+            assert page.locator("input:checked").count() == 0
+            assert page.locator("input[type=checkbox]").count() == 3
+            for kind in ("terms", "privacy", "personal"):
+                page.check(f"[name={kind}]")
+            for kind in ("cookies", "portrait", "publication"):
+                page.select_option(f"[name={kind}]", "declined")
+            click(page, "Подтвердить и продолжить")
             page.locator("[name=surname]").wait_for()
+            permanent = secrets.token_urlsafe(18)
             fill(
                 page,
                 name="Участник",
                 surname="Проверка",
-                password=secrets.token_urlsafe(18),
+                password=permanent,
                 phone="+70000000000",
             )
             if login != "chief":
@@ -61,8 +73,10 @@ def run(origin, first):
             click(page, "Сохранить и войти")
             page.get_by_role("heading", name="Главная").wait_for()
 
+            return permanent
+
         a = session(1280)
-        login(a, "chief", first)
+        permanent = login(a, "chief", first)
         a.locator('[data-act="go:users"]').first.click()
         click(a, "Пригласить")
         fill(a, login="user")
@@ -149,6 +163,9 @@ def run(origin, first):
             has_text="Пока нет записей"
         ).first.wait_for()
         assert not errors, errors
+        a.close()
+        b.close()
+        mobile(pw, browser, origin, permanent)
         browser.close()
         print("Chromium OK")
 
@@ -158,13 +175,12 @@ def main():
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         origin = f"http://127.0.0.1:{port}"
-        with patch.dict(
-            os.environ, URUSOV_DB=tmp + "/db", URUSOV_ORIGIN=origin, URUSOV_CONSENT=""
-        ):
+        with patch.dict(os.environ, URUSOV_DB=tmp + "/db", URUSOV_ORIGIN=origin):
             init()
             first = secrets.token_urlsafe(22)
             with transaction() as db:
                 bootstrap(db, "chief", first)
+                publish(db, bundle())
             sock.close()
             server = subprocess.Popen(
                 [

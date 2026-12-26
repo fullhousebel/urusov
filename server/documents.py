@@ -1,0 +1,149 @@
+"""Approved editions and append-only decisions, in the warehouse transaction."""
+
+import json
+import time
+from pathlib import Path
+
+from .accounts import digest
+from .core import Problem, check, conflict, dump, require
+
+# Neither the browser nor an imported file can downgrade a mandatory document.
+REQUIRED = {"terms": "accepted", "privacy": "acknowledged", "personal": "granted"}
+OPTIONAL = ("cookies", "portrait", "publication")
+KINDS = (*REQUIRED, *OPTIONAL)
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    check(len(fields) == len(pairs), "В пакете документов повторяются поля")
+    return fields
+
+
+def load(path):
+    try:
+        bundle = json.loads(
+            Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_fields
+        )
+        dump(bundle).encode("utf-8")
+    except (ValueError, RecursionError, OSError):
+        raise Problem("Проверь файл документов")
+    validate(bundle)
+    return bundle
+
+
+def validate(bundle):
+    check(
+        isinstance(bundle, dict)
+        and set(bundle) == {"approved", "documents"}
+        and bundle["approved"] is True
+        and isinstance(bundle["documents"], dict)
+        and set(bundle["documents"]) == set(KINDS),
+        "Нужны все утверждённые документы",
+    )
+    for kind, doc in bundle["documents"].items():
+        check(
+            isinstance(doc, dict)
+            and set(doc) == {"title", "body", "version"}
+            and type(doc["version"]) is int
+            and 1 <= doc["version"] <= 999999
+            and all(
+                isinstance(doc[k], str)
+                and doc[k].strip()
+                and "\0" not in doc[k]
+                and len(doc[k]) <= size
+                for k, size in (("title", 160), ("body", 250000))
+            ),
+            "Проверь редакцию, название и текст " + kind,
+        )
+
+
+def publish(db, bundle):
+    validate(bundle)
+    now = int(time.time())
+    for kind in KINDS:
+        doc = bundle["documents"][kind]
+        fingerprint = digest(dump([kind, doc]))
+        old = db.execute(
+            "SELECT version, fingerprint FROM editions WHERE kind=? ORDER BY version DESC LIMIT 1",
+            (kind,),
+        ).fetchone()
+        if old and old["fingerprint"] == fingerprint:
+            continue
+        conflict(
+            doc["version"] == (old["version"] + 1 if old else 1),
+            "Нужен следующий номер редакции для " + kind,
+        )
+        db.execute(
+            "INSERT INTO editions(kind,version,title,body,fingerprint,stamp) VALUES(?,?,?,?,?,?)",
+            (kind, doc["version"], doc["title"], doc["body"], fingerprint, now),
+        )
+        # No re-use of a portrait under revised terms, even after re-consent.
+        if kind == "portrait":
+            db.execute("DELETE FROM avatars")
+
+
+def current(db, user=None, *, text=False):
+    # Avoid loading legal texts on every warehouse request.
+    columns = "e.body," if text else ""
+    rows = db.execute(
+        f"""
+        SELECT {columns} e.id, e.kind, e.title, e.version, e.fingerprint,
+               d.seq, d.status, d.stamp
+        FROM editions e LEFT JOIN decisions d ON d.seq=(
+            SELECT MAX(seq) FROM decisions WHERE uid=? AND edition=e.id
+        ) WHERE e.version=(SELECT MAX(version) FROM editions WHERE kind=e.kind)
+    """,
+        (user,),
+    )
+    docs = {}
+    for row in rows:
+        kind = row["kind"]
+        item = dict(
+            kind=kind,
+            title=row["title"],
+            version=row["version"],
+            required=kind in REQUIRED,
+        )
+        if text:
+            item["body"] = row["body"]
+        if user:
+            item.update(
+                id=row["id"],
+                status=row["status"],
+                stamp=row["stamp"],
+                revision=digest(dump([user, row["fingerprint"], row["seq"]])),
+            )
+        docs[kind] = item
+    return {k: docs[k] for k in KINDS if k in docs}
+
+
+def ready(docs):
+    return set(docs) == set(KINDS) and all(
+        docs[k]["status"] == s for k, s in REQUIRED.items()
+    )
+
+
+def record(w, args):
+    docs = current(w.db, w.me)
+    require(set(docs) == set(KINDS), "Документы ещё на утверждении")
+    check(0 < len(args) and args.keys() <= docs.keys())
+    for kind, change in args.items():
+        doc = docs[kind]
+        check(isinstance(change, dict) and set(change) == {"revision", "status"})
+        conflict(
+            change["revision"] == doc["revision"],
+            "Редакция или выбор изменились. Обнови страницу",
+        )
+        status = change["status"]
+        before = doc["status"]
+        positive = REQUIRED.get(kind, "granted")
+        if before == positive:
+            check(kind in OPTIONAL and status == "revoked")
+        else:
+            check(status in (positive, "declined") and status != before)
+        w.db.execute(
+            "INSERT INTO decisions(uid,edition,status,stamp) VALUES(?,?,?,?)",
+            (w.me, doc["id"], status, w.now),
+        )
+        if kind == "portrait" and status != "granted":
+            w.db.execute("DELETE FROM avatars WHERE uid=?", (w.me,))

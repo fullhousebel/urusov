@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from .accounts import policy, room_allowed, setup_needed, shared
+from .accounts import room_allowed, setup_needed, shared
 from .core import (
     FACTORY,
     MARKETS,
@@ -236,7 +236,6 @@ def snapshot(w):
         me=w.u, now=w.now, today=str(when(w.now).date()), setup=bool(setup_needed(w))
     )
     if data["setup"]:
-        data.update(policy=policy())
         return data
     data.update(
         batches=[b for b in w.of("batch").values() if intake_allowed(w, b)],

@@ -1,5 +1,4 @@
 import hashlib
-import os
 import re
 import secrets
 import time
@@ -33,11 +32,6 @@ def digest(value):
     return hashlib.sha256(
         value if isinstance(value, bytes) else value.encode()
     ).hexdigest()
-
-
-def policy():
-    text = os.getenv("URUSOV_CONSENT", "").strip()
-    return text, digest(text) if text else ""
 
 
 def login_name(value):
@@ -138,13 +132,11 @@ def current(db, token, now):
 
 
 def setup_needed(w):
-    return w.u["temporary"] or w.u["consent"] != policy()[1]
+    return w.u["temporary"]
 
 
 def setup(w, data):
-    _text, rev = policy()
-    check(set(data) == {"name", "surname", "phone", "shops", "password", "consent"})
-    check(data["consent"] == rev, "Проверь согласие")
+    check(set(data) == {"name", "surname", "phone", "shops", "password"})
     for key in ("name", "surname"):
         v = data[key]
         check(
@@ -171,11 +163,11 @@ def setup(w, data):
         new = password_hash(data["password"])
         check(not matches(data["password"], old), "Задай новый пароль")
     w.db.execute(
-        "UPDATE users SET password=?,temporary=0,expires=NULL,profile=?,shops=?,consent=? WHERE id=?",
-        (new, dump(profile), dump(shops), rev, w.me),
+        "UPDATE users SET password=?,temporary=0,expires=NULL,profile=?,shops=? WHERE id=?",
+        (new, dump(profile), dump(shops), w.me),
     )
     w.db.execute("DELETE FROM sessions WHERE uid=?", (w.me,))
-    audit(w.db, w.me, w.now, "setup", w.me, {"consent": rev})
+    audit(w.db, w.me, w.now, "setup", w.me)
     return session(w.db, w.me, w.now)
 
 

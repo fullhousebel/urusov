@@ -12,8 +12,10 @@ from starlette.testclient import TestClient
 
 from server.accounts import bootstrap
 from server.core import MARKETS, Problem, Work, dump, init, transaction, uid
+from server.documents import publish
 from server.views import snapshot
 from server.web import ASSETS, app, command
+from tests.legal_fixture import accept, bundle
 
 URL = "https://warehouse.invalid"
 O, Z = MARKETS
@@ -28,9 +30,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        env = patch.dict(
-            os.environ, URUSOV_DB=tmp.name + "/db", URUSOV_ORIGIN=URL, URUSOV_CONSENT=""
-        )
+        env = patch.dict(os.environ, URUSOV_DB=tmp.name + "/db", URUSOV_ORIGIN=URL)
         env.start()
         self.addCleanup(env.stop)
         init()
@@ -74,6 +74,11 @@ class Base(unittest.TestCase):
 
 
 class Api(Base):
+    def setUp(self):
+        super().setUp()
+        with transaction() as db:
+            publish(db, bundle())
+
     def test_auth(self):
         with transaction() as db:
             with self.assertRaises(Problem):
@@ -94,10 +99,12 @@ class Api(Base):
         self.assertEqual(a.get("/api/state").status_code, 401)
         self.post(a, "invite", 401)
         self.post(a, "login", login="chief", password=self.secret)
+        accept(a)
         self.post(a, "invite", 422, login="user", role="lead", shops={})
         res = self.post(a, "invite", login="user", role="seller", shops={O: "", Z: ""})
         token = res["temporary"]
         self.post(b, "login", login="user", password=token)
+        accept(b)
         self.assertNotIn("people", b.get("/api/state").json())
         self.post(b, "payment", 403, market=O, amount=10)
         setup = dict(
@@ -106,7 +113,6 @@ class Api(Base):
             phone="+70000000000",
             shops={O: "Один", Z: "Два"},
             password=secrets.token_urlsafe(18),
-            consent="",
         )
         self.post(b, "setup", 422, **dict(setup, shops={O: "Один"}))
         self.post(b, "setup", **setup)
@@ -136,6 +142,7 @@ class Api(Base):
     def test_photos(self):
         a, b = client(), client()
         self.post(a, "login", login="chief", password=self.secret)
+        accept(a)
         owner = self.member()
         batch = self.call(
             "intake", owner=owner, date="2026-04-04", lines=[dict(ITEM, pieces=3)]
@@ -154,10 +161,12 @@ class Api(Base):
         with transaction() as db:
             tok = session(db, owner, int(time.time()))
         b.cookies.set("__Host-urusov", tok)
+        accept(b)
         self.assertEqual(b.get("/api/photo/" + key).status_code, 200)
         other = self.member()
         with transaction() as db:
             b.cookies.set("__Host-urusov", session(db, other, int(time.time())))
+        accept(b)
         self.assertEqual(b.get("/api/photo/" + key).status_code, 403)
 
     def test_limit(self):

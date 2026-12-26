@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -16,6 +17,7 @@ from starlette.routing import Route
 
 from . import accounts as auth
 from . import (
+    documents,
     shipping,  # noqa: F401 - register shipment actions
     views,
 )
@@ -49,6 +51,14 @@ ASSETS = {
         "maket/operations/" + p
         for p in (
             "media/emblem.png",
+            "media/app-192.png",
+            "media/app-512.png",
+            "media/maskable-512.png",
+            "media/touch-180.png",
+            "manifest.webmanifest",
+            "sw.js",
+            "install.js",
+            "views/documents.js",
             "media/header-reference.webp",
             "index.html",
             "theme.css",
@@ -67,6 +77,17 @@ ASSETS = {
 }
 
 
+def build_id():
+    h = hashlib.sha256()
+    for path in sorted(ASSETS):
+        h.update(path.encode())
+        h.update(hashlib.sha256((ROOT / path).read_bytes()).digest())
+    return h.hexdigest()
+
+
+BUILD = build_id()
+
+
 async def files(request):
     path = request.path_params["path"]
     if path in ("", "maket/operations"):
@@ -75,6 +96,13 @@ async def files(request):
         path += "index.html"
     if path not in ASSETS or not (ROOT / path).is_file():
         return Response(status_code=404)
+    if path.endswith("/index.html"):
+        return Response(
+            (ROOT / path).read_bytes().replace(b"__BUILD__", BUILD.encode()),
+            media_type="text/html",
+        )
+    if path.endswith(".webmanifest"):
+        return FileResponse(ROOT / path, media_type="application/manifest+json")
     return FileResponse(ROOT / path)
 
 
@@ -130,7 +158,7 @@ def process(request, op, raw, secure):
     token = request.cookies.get(cookie, "")
     write = request.method == "POST"
     photo = op.startswith("photo/")
-    args = body(raw) if write and not photo else {}
+    args = body(raw) if write and not photo and op != "avatar" else {}
     nonce = request.headers.get("idempotency-key", "")
 
     def signed(key):
@@ -148,6 +176,8 @@ def process(request, op, raw, secure):
 
     with transaction(write) as db:
         now = int(time.time())
+        if not write and op == "documents":
+            return JSONResponse(documents.current(db, text=True))
         if write and op == "login":
             key = auth.authenticate(
                 db, args, request.client.host if request.client else "local", now
@@ -163,12 +193,50 @@ def process(request, op, raw, secure):
             db.execute("DELETE FROM sessions WHERE digest=?", (auth.digest(token),))
             audit(db, w.me, now, "logout")
             return signed("")
+        if op == "agreements":
+            if write:
+                documents.record(w, args)
+                return JSONResponse({"ok": True})
+            return JSONResponse(documents.current(db, w.me, text=True))
+        docs = documents.current(db, w.me)
+        if not documents.ready(docs):
+            if not write and op == "state":
+                return JSONResponse(
+                    dict(pending=documents.current(db, w.me, text=True))
+                )
+            raise Problem("Подтверди актуальные документы", 428)
+        portrait = docs["portrait"]["status"] == "granted"
         if not write and op == "state":
-            return JSONResponse(views.snapshot(w))
+            result = views.snapshot(w)
+            result.update(
+                portrait=portrait,
+                avatar=bool(
+                    portrait
+                    and db.execute(
+                        "SELECT 1 FROM avatars WHERE uid=?", (w.me,)
+                    ).fetchone()
+                ),
+            )
+            return JSONResponse(result)
         if write and op == "setup":
             require(auth.setup_needed(w))
             return signed(auth.setup(w, args))
         require(not auth.setup_needed(w), "Сначала заверши настройку")
+        if op == "avatar":
+            require(portrait, "Сначала разреши использование фото в профиле")
+            if write:
+                if raw:
+                    w.db.execute(
+                        "INSERT OR REPLACE INTO avatars VALUES(?,?)", (w.me, image(raw))
+                    )
+                else:
+                    w.db.execute("DELETE FROM avatars WHERE uid=?", (w.me,))
+                return JSONResponse({"ok": True})
+            row = w.db.execute(
+                "SELECT data FROM avatars WHERE uid=?", (w.me,)
+            ).fetchone()
+            require(row, "Нет фотографии", 404)
+            return Response(row[0], media_type="image/jpeg")
         if photo:
             ident = op.split("/", 1)[1]
             if write:
@@ -216,6 +284,8 @@ async def api(request):
     secure = origin.startswith("https://")
     require(secure or origin.startswith(("http://127.0.0.1:", "http://localhost:")))
     require(request.headers.get("host") == urlsplit(origin).netloc)
+    if request.method == "GET" and op == "build":
+        return JSONResponse(dict(build=BUILD))
     raw = bytearray()
     if request.method == "POST":
         require(
@@ -223,7 +293,12 @@ async def api(request):
             and request.headers.get("x-urusov") == "1",
             "Обнови страницу",
         )
-        photo = op.startswith("photo/")
+        if op != "logout":
+            conflict(
+                request.headers.get("x-urusov-build", BUILD) == BUILD,
+                "Доступно обновление. Перезагрузи страницу",
+            )
+        photo = op.startswith("photo/") or op == "avatar"
         require(
             photo
             or request.headers.get("content-type", "").split(";")[0]

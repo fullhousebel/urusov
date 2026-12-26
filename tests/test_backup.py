@@ -8,9 +8,11 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from server import documents
 from server.accounts import bootstrap, session
 from server.backup import backup, restore
-from server.core import init, transaction
+from server.core import Work, init, transaction
+from tests.legal_fixture import bundle, choice
 
 
 class Backup(unittest.TestCase):
@@ -24,6 +26,12 @@ class Backup(unittest.TestCase):
                 bootstrap(db, "owner", secrets.token_urlsafe(16))
                 user = db.execute("select id from users").fetchone()[0]
                 session(db, user, 100)
+                documents.publish(db, bundle())
+                docs = documents.current(db, user)
+                documents.record(
+                    Work(db, user, 100),
+                    {k: choice(docs[k], s) for k, s in documents.REQUIRED.items()},
+                )
                 db.execute("insert into records values('test','batch','{}')")
                 db.execute("insert into photos values('file','test',?)", (b"image",))
             subprocess.run(
@@ -57,6 +65,8 @@ class Backup(unittest.TestCase):
             with self.assertRaises(ValueError):
                 restore(path, dest)
             with closing(sqlite3.connect(dest)) as db:
+                db.row_factory = sqlite3.Row
+                self.assertTrue(documents.ready(documents.current(db, user)))
                 self.assertEqual(
                     db.execute("select count(*) from sessions").fetchone()[0], 0
                 )

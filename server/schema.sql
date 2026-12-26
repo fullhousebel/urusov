@@ -25,5 +25,20 @@ CREATE INDEX IF NOT EXISTS by_kind ON records(kind);
 CREATE TABLE IF NOT EXISTS photos(
  id TEXT PRIMARY KEY, batch TEXT NOT NULL REFERENCES records(id), data BLOB NOT NULL
 );
+-- Additive extension of v1. Keep users.consent for historical evidence only.
+CREATE TABLE IF NOT EXISTS editions(
+ id INTEGER PRIMARY KEY, kind TEXT NOT NULL, version INTEGER NOT NULL,
+ title TEXT NOT NULL, body TEXT NOT NULL, fingerprint TEXT NOT NULL, stamp INTEGER NOT NULL,
+ UNIQUE(kind,version)
+);
+CREATE TABLE IF NOT EXISTS decisions(
+ seq INTEGER PRIMARY KEY, uid TEXT NOT NULL REFERENCES users(id),
+ edition INTEGER NOT NULL REFERENCES editions(id), stamp INTEGER NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('accepted','acknowledged','granted','declined','revoked'))
+);
+CREATE INDEX IF NOT EXISTS decisions_latest ON decisions(uid,edition,seq);
+CREATE TABLE IF NOT EXISTS avatars(
+ uid TEXT PRIMARY KEY REFERENCES users(id), data BLOB NOT NULL
+);
 PRAGMA user_version=1;
 COMMIT;

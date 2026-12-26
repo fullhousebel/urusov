@@ -10,7 +10,10 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="robots" content="noindex">
 <title>УРУСОВ · Склад</title>
-<link rel="apple-touch-icon" href="media/emblem.png">
+<meta name="urusov-build" content="__BUILD__">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" sizes="180x180" href="media/touch-180.png">
+<script src="install.js"></script>
 <link rel="icon" href="media/emblem.png">
 <link rel="stylesheet" href="../base.css?v=10">
 <link rel="stylesheet" href="../palette.css?v=10">
@@ -23,6 +26,7 @@
 <body>
 <div id="app"></div><dialog></dialog><div role="status" id="toast"></div>
 <script src="../icons.js?v=9"></script>
+<script src="views/documents.js"></script>
 <script src="views/account.js"></script>
 <script src="views/dashboard.js"></script>
 <script src="views/intake.js"></script>

@@ -78,3 +78,48 @@ form .cta {
   width: 20px;
   height: 20px;
 }
+.edition {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  line-height: 1.55;
+}
+.decision {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.decision summary {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.decision input[type='checkbox'] {
+  flex-shrink: 0;
+}
+.decision select, #install-control .cta {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--icons);
+}
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+#app-update {
+  position: fixed;
+  inset: auto 12px calc(88px + env(safe-area-inset-bottom));
+  z-index: 20;
+  max-width: 400px;
+  margin: auto;
+  width: calc(100% - 24px);
+}
