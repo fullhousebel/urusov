@@ -121,6 +121,10 @@ function entry() {
 function logout() {
   return btn('Выйти из аккаунта', () => sheet('Завершить сеанс?', op('Выйти', 'logout', {})));
 }
+function marketplaceMark(m) {
+  const file = m === 'Ozon' ? 'ozon-mark.png' : 'wb-mark.png';
+  return '<img class="market-mark" src="media/' + file + '" alt="' + safe(m) + '" width="48" height="48">';
+}
 function shellHeader() {
   const mark = '<span class="brand-lockup"><img src="media/emblem.png" alt="" width="46" height="46"><span class="brand-wordmark">УРУСОВ</span><span class="brand-mountains" aria-hidden="true"></span></span>';
   const top =
@@ -128,17 +132,8 @@ function shellHeader() {
     action('go:hub', mark, 'elbrus-link') +
     round('go:profile', 'UserRound', 'Профиль', 'account-shortcut') +
     '</div>';
-  const mpControl = market
-    ? action(
-        'go:hub',
-        '<span class="market m' +
-          markets.indexOf(market) +
-          '">' +
-          market +
-          '</span>' +
-          icon('ChevronDown', 14),
-        'context-button market-context',
-      )
+  const mpControl = market && page !== 'hub'
+    ? action('go:hub', marketplaceMark(market) + icon('ChevronDown', 14), 'context-button market-context')
     : '';
   const store = lead()
     ? scope
@@ -151,7 +146,7 @@ function shellHeader() {
     '<div class="work-context">' +
     action('go:' + (factory() ? 'factory' : 'home'), 'Склад УРУСОВ', 'context-button') +
     mpControl +
-    action(lead() ? bind(pickShop) : 'go:profile', store + icon('ChevronDown', 13), 'context-store') +
+    (page === 'hub' ? '' : action(lead() ? bind(pickShop) : 'go:profile', store + icon('ChevronDown', 13), 'context-store')) +
     '</div></header>'
   );
 }
@@ -169,19 +164,27 @@ function pickShop() {
   );
 }
 function hub() {
+  const available = choices();
   return (
     title('Выбор площадки') +
-    stack(
-      choices()
-        .map((m) =>
-          btn(m + (me().shops[m] ? ' · ' + safe(me().shops[m]) : ''), async () => {
-            market = m;
-            scope = '';
-            await refresh('home');
-          }),
-        )
-        .join('') + cta('go:home', 'На главную'),
-    )
+    '<p class="hub-intro">Операции по выбранному маркетплейсу. Физический остаток склада общий.</p>' +
+    '<div class="market-tiles">' +
+    available.map((m) =>
+      action(bind(async () => {
+        market = m;
+        scope = '';
+        await refresh('home');
+      }),
+        marketplaceMark(m) +
+        '<span class="market-tile-copy"><strong>' +
+          (lead() ? 'Кабинеты площадки' : safe(me().shops[m] || 'Мой кабинет')) +
+        '</strong><small>' + (m === market ? 'Текущая площадка' : 'Открыть кабинет') +
+        '</small></span>' + arrow,
+        'market-tile ' + (m === 'Ozon' ? 'market-ozon' : 'market-wb'),
+      )
+    ).join('') +
+    '</div>' +
+    '<div class="hub-foot">' + row('go:users', 'Users', 'Пользователи', 'Коллеги и магазины') + '</div>'
   );
 }
 const flags = {

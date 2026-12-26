@@ -126,8 +126,28 @@ def run(origin, first):
             page.locator("#install-banner").wait_for()
             return permanent
 
+        def check_marketplace_picker(page):
+            page.locator(".market-context").click()
+            page.get_by_role("heading", name="Выбор площадки").wait_for()
+            assert page.locator(".market-tiles .market-tile").count() == 2
+            assert page.locator(".market-tiles .market-mark").count() == 2
+            assert page.locator(".market-context").count() == 0
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            for market, theme in (("Wildberries", "wb"), ("Ozon", "ozon")):
+                page.locator(".market-tile").filter(has=page.get_by_alt_text(market, exact=True)).click()
+                page.get_by_role("heading", name="Главная").wait_for()
+                assert page.locator("html").get_attribute("data-mp") == theme
+                assert page.locator(".market-context img").get_attribute("alt") == market
+                assert page.locator("nav").evaluate("n=>getComputedStyle(n).position==='fixed'")
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                if theme == "wb":
+                    page.locator(".market-context").click()
+                    page.get_by_role("heading", name="Выбор площадки").wait_for()
+            print("Marketplace picker and fixed navigation OK", flush=True)
+
         a = session(375 if reverse else 1280)
         permanent = new_login(a, "issued-chief", first, "chief01")
+        check_marketplace_picker(a)
         a.locator('[data-act="go:users"]').first.click()
         a.get_by_role("heading", name="Пользователи").wait_for()
         click(a, "Создать пользователя")
@@ -154,6 +174,7 @@ def run(origin, first):
         a.locator("#issued-password").wait_for(state="detached")
         b = session(1280 if reverse else 375)
         seller_pass = new_login(b, login, temporary, "Магазин1")
+        check_marketplace_picker(b)
         click(b, "Профиль")
         b.get_by_text("Магазин1", exact=True).wait_for()
         click(b, "Сменить логин")
