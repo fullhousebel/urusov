@@ -25,7 +25,7 @@ def checked(path):
             raise ValueError("Проверка базы не пройдена")
 
 
-def backup(folder, recipient):
+def backup(folder, recipient, *, public_key=None):
     if not re.fullmatch(r"[a-fA-F0-9]{40}|[a-fA-F0-9]{64}", recipient):
         raise ValueError("Нужен проверенный полный отпечаток ключа")
     if not folder.is_dir() or not folder.is_absolute():
@@ -34,6 +34,29 @@ def backup(folder, recipient):
         datetime.now(timezone.utc).strftime("urusov-%Y%m%dT%H%M%SZ-") + uid() + ".gpg"
     )
     with tempfile.TemporaryDirectory(dir=database().parent) as tmp:
+        gpg = ["gpg", "--no-options", "--batch", "--quiet"]
+        if public_key is not None:
+            home = Path(tmp) / "gnupg"
+            home.mkdir(mode=0o700)
+            gpg.extend(["--homedir", str(home), "--no-autostart"])
+            info = subprocess.run(
+                [*gpg, "--with-colons", "--show-keys", str(public_key)],
+                capture_output=True,
+                check=True,
+            )
+            rows = [line.split(b":") for line in info.stdout.splitlines()]
+            primary = [line for line in rows if line[0] in (b"pub", b"sec")]
+            fprs = [line[9] for line in rows if line[0] == b"fpr"]
+            if (
+                len(primary) != 1
+                or primary[0][0] != b"pub"
+                or not fprs
+                or fprs[0] != recipient.upper().encode()
+            ):
+                raise ValueError("Нужен проверенный открытый ключ")
+            subprocess.run(
+                [*gpg, "--import", str(public_key)], capture_output=True, check=True
+            )
         path = Path(tmp) / "snapshot"
         with closing(connect()) as source, closing(sqlite3.connect(path)) as dst:
             source.backup(dst, pages=256)
@@ -46,8 +69,7 @@ def backup(folder, recipient):
             cipher = Path(encrypted) / name
             subprocess.run(
                 [
-                    "gpg",
-                    "--batch",
+                    *gpg,
                     "--trust-model",
                     "always",
                     "--encrypt",
@@ -57,6 +79,7 @@ def backup(folder, recipient):
                     str(cipher),
                     str(path),
                 ],
+                capture_output=True,
                 check=True,
             )
             cipher.rename(folder / name)
@@ -71,12 +94,14 @@ def restore(cipher, dest):
         subprocess.run(
             [
                 "gpg",
+                "--no-options",
                 "--batch",
                 "--output",
                 str(path),
                 "--decrypt",
                 str(cipher.resolve()),
             ],
+            capture_output=True,
             check=True,
         )
         checked(path)
@@ -84,15 +109,19 @@ def restore(cipher, dest):
         os.link(path, dest)
 
 
-if __name__ == "__main__":
+def main(args):
     os.umask(0o077)
-    if sys.argv[1:] == ["save"]:
-        print(
-            backup(
-                Path(os.environ["URUSOV_BACKUP_DIR"]), os.environ["URUSOV_RECIPIENT"]
-            )
-        )
-    elif len(sys.argv) == 4 and sys.argv[1] == "restore":
-        restore(Path(sys.argv[2]), Path(sys.argv[3]))
+    if len(args) == 3 and args[0] == "restore":
+        restore(Path(args[1]), Path(args[2]))
     else:
-        sys.exit("python -m server.backup save | restore COPY NEW_DB")
+        from .archive import run
+
+        run(args)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except Exception:
+        # Never pass provider responses, subprocess arguments or credentials to journald.
+        sys.exit("Ошибка резервирования. Проверь этап, доступ, объём и целостность.")

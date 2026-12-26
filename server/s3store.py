@@ -1,0 +1,226 @@
+"""Private S3 transport. No ACL, delete, presigning, or ambient credentials."""
+
+import hashlib
+import logging
+import os
+import re
+import time
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from .core import uid
+
+CHUNK = 1024**2
+# Single atomic conditional PUT. Never silently fall back to an unconditional write.
+MAX_BYTES = 5_000_000_000
+NAME = re.compile(r"urusov-\d{8}T\d{6}Z-[a-f0-9]{24}-(\d{1,10})-([a-f0-9]{64})\.gpg")
+PREFIX = re.compile(r"(?:[a-zA-Z0-9_-]+/)+")
+
+
+def digest(stream, output=None, limit=MAX_BYTES):
+    h = hashlib.sha256()
+    size = 0
+    while part := stream.read(CHUNK):
+        size += len(part)
+        if size > limit:
+            raise ValueError("object size")
+        h.update(part)
+        if output is not None:
+            output.write(part)
+    if not size:
+        raise ValueError("empty")
+    return size, h.hexdigest()
+
+
+def validate_endpoint(url):
+    u = urlsplit(url)
+    if (
+        u.scheme != "https"
+        or not u.hostname
+        or u.username is not None
+        or u.password is not None
+        or u.query
+        or u.fragment
+        or u.path not in ("", "/")
+    ):
+        raise ValueError("HTTPS origin required")
+
+
+def connect_s3(settings, credentials=None):
+    import boto3
+    from botocore import UNSIGNED
+    from botocore.config import Config
+
+    validate_endpoint(settings["endpoint"])
+    access = secret = None
+    if credentials is not None:
+        access, secret = credentials.read_text().splitlines()
+        if not access.strip() or not secret.strip():
+            raise ValueError("missing credentials")
+    # Avoid per-host SDK debug/error logs, including signed requests.
+    for logger in ("boto3", "botocore", "urllib3"):
+        logging.getLogger(logger).setLevel(logging.CRITICAL + 1)
+    cfg = Config(
+        signature_version="s3v4" if credentials is not None else UNSIGNED,
+        s3={"addressing_style": settings["style"]},
+        request_checksum_calculation="when_required",
+        response_checksum_validation="when_required",
+        connect_timeout=8,
+        read_timeout=60,
+        retries={"mode": "standard", "total_max_attempts": 4},
+        ignore_configured_endpoint_urls=True,
+    )
+    return boto3.session.Session().client(
+        "s3",
+        endpoint_url=settings["endpoint"],
+        region_name=settings["region"],
+        aws_access_key_id=access,
+        aws_secret_access_key=secret,
+        config=cfg,
+    )
+
+
+def settings():
+    env = os.environ
+    params = dict(
+        endpoint=env["URUSOV_S3_ENDPOINT"],
+        bucket=env["URUSOV_S3_BUCKET"],
+        region=env["URUSOV_S3_REGION"],
+        prefix=env["URUSOV_S3_PREFIX"],
+        style=env["URUSOV_S3_STYLE"],
+    )
+    validate_endpoint(params["endpoint"])
+    if (
+        not PREFIX.fullmatch(params["prefix"])
+        or len(params["prefix"]) > 512
+        or params["style"] not in ("path", "virtual")
+        or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", params["bucket"])
+        or not re.fullmatch(r"[a-zA-Z0-9_-]+", params["region"])
+    ):
+        raise ValueError("configuration")
+    return params
+
+
+def get_verified(client, bucket, key, expected, output=None):
+    """Retry broken streams as a whole; never trust ETag or caller-supplied metadata."""
+    for attempt in range(3):
+        try:
+            if output is not None:
+                output.seek(0)
+                output.truncate()
+            obj = client.get_object(Bucket=bucket, Key=key)
+            with closing(obj["Body"]) as body:
+                if (
+                    obj["ContentLength"] != expected[0]
+                    or digest(body, output, expected[0]) != expected
+                ):
+                    raise ValueError("checksum")
+            return
+        except ValueError:
+            raise
+        except Exception:
+            if attempt == 2:
+                raise
+            time.sleep(2**attempt)
+
+
+def check_trial(client, config, path, receipt):
+    """Probe only the freshly generated synthetic object, never an old backup."""
+    from botocore.exceptions import ClientError
+
+    key = config["prefix"] + receipt["name"]
+    # Reachable anonymous downloads and unconditional overwrites are unsafe.
+    try:
+        response = connect_s3(config).get_object(Bucket=config["bucket"], Key=key)
+    except ClientError as error:
+        if error.response["ResponseMetadata"]["HTTPStatusCode"] not in (401, 403, 404):
+            raise
+    else:
+        response["Body"].close()
+        raise ValueError("public read")
+    try:
+        with path.open("rb") as f:
+            client.put_object(
+                Bucket=config["bucket"],
+                Key=key,
+                Body=f,
+                ContentLength=receipt["size"],
+                ContentType="application/octet-stream",
+                IfNoneMatch="*",
+            )
+    except ClientError as error:
+        if error.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
+            raise
+    else:
+        raise ValueError("conditional writes unsupported")
+
+
+def inventory(client, config):
+    count = total = 0
+    pages = client.get_paginator("list_objects_v2").paginate(
+        Bucket=config["bucket"], Prefix=config["prefix"]
+    )
+    for page in pages:
+        if page.get("IsTruncated") and not page.get("NextContinuationToken"):
+            raise ValueError("incomplete listing")
+        for entry in page.get("Contents", []):
+            total += entry["Size"]
+            count += 1
+    return dict(objects=count, bytes=total)
+
+
+def upload(client, config, path, expected):
+    bucket = config["bucket"]
+    name = (
+        time.strftime("urusov-%Y%m%dT%H%M%SZ-", time.gmtime())
+        + uid()
+        + f"-{expected[0]}-{expected[1]}.gpg"
+    )
+    key = config["prefix"] + name
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+        if digest(stream) != expected:
+            raise ValueError("staged file changed")
+        stream.seek(0)
+        client.put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=stream,
+            ContentLength=expected[0],
+            ContentType="application/octet-stream",
+            IfNoneMatch="*",
+        )
+    get_verified(client, bucket, key, expected)
+    usage = inventory(client, config)
+    if usage["bytes"] < expected[0] or not usage["objects"]:
+        raise ValueError("missing usage")
+    return dict(name=name, size=expected[0], sha256=expected[1], **usage)
+
+
+def from_name(name):
+    match = NAME.fullmatch(name)
+    if not match or not 0 < int(match[1]) <= MAX_BYTES:
+        raise ValueError("invalid object name")
+    return dict(name=name, size=int(match[1]), sha256=match[2])
+
+
+def download(client, config, receipt, folder):
+    name = receipt["name"]
+    if not from_name(name).items() <= receipt.items():
+        raise ValueError("invalid receipt")
+    dest = Path(folder) / name
+    with dest.open("xb") as f:
+        try:
+            get_verified(
+                client,
+                config["bucket"],
+                config["prefix"] + name,
+                (receipt["size"], receipt["sha256"]),
+                f,
+            )
+            f.flush()
+            os.fsync(f.fileno())
+        except BaseException:
+            dest.unlink(missing_ok=True)
+            raise
+    return dest

@@ -7,3 +7,10 @@ __pycache__/
 *.pem
 *.age
 .ruff_cache/
+*.env
+*.asc
+*.gpg
+*.key
+*.kbx
+*.credentials
+*.sqlite3-*

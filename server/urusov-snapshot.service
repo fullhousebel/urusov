@@ -1,0 +1,22 @@
+[Unit]
+Description=URUSOV SQLite integrity and GPG snapshot
+OnFailure=urusov-backup-alert@%n.service
+
+[Service]
+Type=oneshot
+User=urusov
+Group=urusov-s3
+WorkingDirectory=/opt/urusov/backup-current
+EnvironmentFile=/etc/urusov/backup.env
+Environment=URUSOV_DB=/var/lib/urusov/warehouse.sqlite3
+LoadCredential=recipient:/etc/urusov/recipient.asc
+ExecStart=/opt/urusov/backup-venv/bin/python -B -m server.backup stage
+TimeoutStartSec=10min
+UMask=0077
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/urusov /var/lib/urusov-outbox
+LimitCORE=0

@@ -1,0 +1,23 @@
+[Unit]
+Description=URUSOV isolated recovery probe with synthetic data
+After=network-online.target
+Wants=network-online.target
+OnFailure=urusov-backup-alert@%n.service
+
+[Service]
+Type=oneshot
+User=urusov-s3
+WorkingDirectory=/opt/urusov/backup-current
+EnvironmentFile=/etc/urusov/backup.env
+LoadCredential=s3:/etc/urusov/s3.credentials
+LoadCredential=recipient:/etc/urusov/recipient.asc
+ExecStart=/opt/urusov/backup-venv/bin/python -B -m server.backup trial
+TimeoutStartSec=10min
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/var/lib/urusov
+ReadWritePaths=/var/lib/urusov-s3
+LimitCORE=0

@@ -4,6 +4,7 @@
 set -euo pipefail
 umask 022
 install -d -m 0755 /opt/urusov/releases
+install -o root -g root -m 0755 "$(dirname "$0")/regcloud-preupdate.sh" /usr/local/sbin/urusov-backup-before-update
 if ! id urusov-check >/dev/null 2>&1; then
  useradd --system --no-create-home --shell /usr/sbin/nologin urusov-check
 fi
@@ -33,8 +34,12 @@ if [[ ! -d "$new" ]]; then
 fi
 [[ $(git -C "$new" rev-parse HEAD) == "$target" ]]
 # A release must have a compatible schema, environment, and dependency set.
-for p in server/schema.sql server/requirements.txt server/urusov.service server/urusov-backup.service server/urusov-backup.timer; do
+for p in server/schema.sql server/requirements.txt server/urusov.service; do
  cmp -s "$old/$p" "$new/$p" || { echo "Manual migration required: $p" >&2; exit 1; }
+done
+# Changes to backup code/units require a reviewed, separately installed copy.
+for p in server/{backup.py,archive.py,s3store.py,requirements-backup.txt,urusov-backup.service,urusov-backup-trial.service,urusov-backup-alert@.service,urusov-snapshot.service,urusov-backup.timer} deploy/{regcloud-preupdate.sh,regcloud-sync-install.sh}; do
+ cmp -s "/opt/urusov/backup-current/$p" "$new/$p" || { echo "Manual backup migration required: $p" >&2; exit 1; }
 done
 # No deployment scripts from GitHub are executed as root.
 (cd "$new" && runuser -u urusov-check -- /opt/urusov/check-venv/bin/python -B -m unittest -v)
@@ -46,12 +51,12 @@ restore_old() {
  systemctl start urusov.service
 }
 trap 'restore_old' ERR
+trap 'trap - ERR; restore_old; exit 1' TERM INT HUP
 count=$(/opt/urusov/venv/bin/python -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/urusov/warehouse.sqlite3?mode=ro",uri=True); print(c.execute("select count(*) from users").fetchone()[0])')
 if [[ "$count" != 0 ]]; then
  # Required independent storage and recorded recovery test; never invent this marker.
  test -s /etc/urusov/backup-restore-verified
- mountpoint -q /mnt/urusov-backups
- systemctl start urusov-backup.service
+ /usr/local/sbin/urusov-backup-before-update
 fi
 ln -sfn "$new" /opt/urusov/current.next
 mv -Tf /opt/urusov/current.next /opt/urusov/current
@@ -76,20 +81,22 @@ if ! systemctl reload caddy; then
  false
 fi
 rm -f "$tmpconfig"
-trap - ERR
+trap - ERR TERM INT HUP
 echo "Published $target"
 SYNC
 chmod 0755 /usr/local/sbin/urusov-release-sync
 cat > /etc/systemd/system/urusov-release-sync.service <<'EOF'
 [Unit]
 Description=URUSOV approved GitHub release synchronisation
+OnFailure=urusov-backup-alert@%n.service
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/urusov-release-sync
-TimeoutStartSec=10min
+TimeoutStartSec=60min
+TimeoutStopSec=3min
 EOF
 cat > /etc/systemd/system/urusov-release-sync.timer <<'EOF'
 [Unit]
@@ -104,6 +111,7 @@ Unit=urusov-release-sync.service
 WantedBy=timers.target
 EOF
 systemctl daemon-reload
+if [[ "${1:-}" == "--install-only" ]]; then exit 0; fi
 systemctl start urusov-release-sync.service
 systemctl enable --now urusov-release-sync.timer
 systemctl is-active urusov-release-sync.timer

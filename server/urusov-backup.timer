@@ -2,7 +2,7 @@
 Description=URUSOV nightly encrypted snapshot
 
 [Timer]
-OnCalendar=*-*-* 02:15:00
+OnCalendar=*-*-* 02:15:00 Europe/Moscow
 Persistent=true
 Unit=urusov-backup.service
 
