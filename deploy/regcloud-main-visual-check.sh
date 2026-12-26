@@ -13,7 +13,7 @@ git -C "$repo" fetch origin visual/main-dec26
 [[ $(git -C "$repo" rev-parse "$target^") == "$old" ]]
 [[ $(git -C "$repo" diff --name-only "$old" "$target" -- server deploy) == 'server/web.py' ]]
 [[ $(git -C "$repo" diff --numstat "$old" "$target" -- server/web.py) == $'9\t0\tserver/web.py' ]]
-if git -C "$repo" diff "$old" "$target" -- server/web.py | grep '^+' | grep -vE '^(\+\+\+|\+            "(media/[[:alnum:]._-]+|manifest.webmanifest)",)$'; then exit 1; fi
+if git -C "$repo" diff "$old" "$target" -- server/web.py | grep '^+' | grep -v '^+++' | grep -vE '^\+            "(media/[[:alnum:]._-]+|manifest.webmanifest)",$'; then exit 1; fi
 new=$(mktemp -d /opt/urusov-stage/main-visual-check.XXXXXX)
 home=$(mktemp -d)
 chmod 0755 "$new"
