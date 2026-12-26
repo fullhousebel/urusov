@@ -1,16 +1,16 @@
 /* Marketplace tints are independent of semantic status colours and the brand mark. */
 :root[data-tone][data-operations][data-mp="ozon"]{
- --canvas:url('media/fine-grain.svg') repeat,linear-gradient(150deg,#173e83 0%,#102752 51%,#09182f 100%);
+ --canvas:url('/maket/operations/media/fine-grain.svg') repeat,linear-gradient(150deg,#173e83 0%,#102752 51%,#09182f 100%);
  --paper:#10264d;--recess:#102346;--surface:#18365d;--icons:#244678;--tint:#2a4d7f;--line:#6988ba80;
  --selected:#2353a0;--sub:#cbd9ee;--light:#bed6f9;--brand:#376fbd;--primary:#205db4;
 }
 :root[data-tone][data-operations][data-mp="wb"]{
- --canvas:url('media/fine-grain.svg') repeat,linear-gradient(154deg,#572269 0%,#30153f 52%,#1d1029 100%);
+ --canvas:url('/maket/operations/media/fine-grain.svg') repeat,linear-gradient(154deg,#572269 0%,#30153f 52%,#1d1029 100%);
  --paper:#30153f;--recess:#281334;--surface:#442454;--icons:#593368;--tint:#663a76;--line:#a97bbb80;
  --selected:#763d8f;--sub:#e1cee9;--light:#edcef3;--brand:#9850b1;--primary:#804497;
 }
 :root[data-tone][data-operations]:is([data-mp="hub"],[data-mp="entry"]){
- --canvas:linear-gradient(180deg,#071d13d9 0%,#071c12f2 54%,#081b10 100%),url('media/forest-reference.jpg') center top / cover fixed no-repeat;
+ --canvas:linear-gradient(180deg,#071d13d9 0%,#071c12f2 54%,#081b10 100%),url('/maket/operations/media/forest-reference.jpg') center top / cover fixed no-repeat;
  --paper:#081b10;--recess:#10291b;--surface:#153322;--icons:#244832;--tint:#31543a;--line:#6b937080;
  --selected:#2f6848;--sub:#bfcebf;--light:#daf3db;--brand:#479368;--primary:#28744e;
 }
