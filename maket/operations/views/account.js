@@ -42,17 +42,46 @@ function editCredentials(login) {
     ),
   );
 }
+// Public introduction. All examples below are static, fictional values, never cabinet data.
+function publicOverview() {
+  const examples = [
+    ['Boxes', 'Физический остаток', 'Видно, сколько единиц конкретного товара действительно свободно на складе.', '120 в наличии · 12 в резерве · 108 свободно'],
+    ['ScanLine', 'ФБС', 'От сборки до фактической передачи заказа в логистику. Возвраты учитываются отдельно.', 'Передано в логистику · 76 единиц'],
+    ['Truck', 'ФБО', 'Заявка на подготовку и отправку товаров на склады маркетплейсов.', 'Заявка · 4 короба / 48 единиц'],
+    ['PackageOpen', 'Приём товара', 'Приёмка с подтверждением фактического количества.', 'Принято · 120 единиц'],
+    ['HandCoins', 'Расчёты за работу', 'Выполненные складские операции, тарифы и начисления.', '120 единиц × 30 ₽ = 3 600 ₽'],
+  ];
+  sheet('Как помогает УРУСОВ',
+    '<p class="entry-demo-note">Демонстрация на условных данных. Реальные магазины недоступны без входа.</p>' +
+    examples.map(([symbol, name, desc, value]) =>
+      '<details class="entry-demo"><summary>' + icon(symbol, 21) + '<strong>' + name +
+      '</strong>' + icon('ChevronDown', 17) + '</summary><p>' + desc +
+      '</p><output>' + value + '</output></details>'
+    ).join('') +
+    '<small>Платформа ведёт работу конкретного склада. Она не заменяет личный кабинет продавца на маркетплейсе.</small>'
+  );
+}
 function entry() {
   if (!data)
     return (
-      '<main>' +
-      '<div class="heading entry-brand"><img src="media/emblem.png" alt="" width="56" height="56"><div><h1>УРУСОВ</h1><p>Платформа управления фулфилментом</p></div></div>' +
-      card(
-        op('Войти', 'login', {}, loginField('Логин') + passwordField('password', 'Пароль'), (f) => f) +
-          '<small>Первый логин и одноразовый пароль выдаёт руководитель. Если забыл пароль, обратись к нему.</small>' +
-          documentLink(),
-      ) +
-      '</main>'
+      '<main class="entry-public front-main">' +
+      '<div class="entry-brand"><img src="media/emblem.png" alt="" width="56" height="56"><div><h1>УРУСОВ</h1><p>Платформа управления фулфилментом</p></div></div>' +
+      '<section class="entry-hero" aria-label="О платформе">' +
+        '<figure class="entry-photo"><img src="../photo-review/warehouse.webp" width="1222" height="423" alt="Стеллажи, товары и сотрудники за сборкой на складе"><figcaption>Складской процесс · иллюстрация</figcaption></figure>' +
+        '<div class="entry-intro"><h2>Фулфилмент<br>под контролем</h2><p>Остатки, приём и отгрузки Ozon и Wildberries. Всё по вашему складу, без лишних звонков и бумаги.</p>' +
+          '<div class="entry-flow" aria-label="Приём, остатки, отгрузка">' +
+          icon('PackageOpen', 19) + '<span>Приём</span>' + icon('ChevronRight', 13) +
+          icon('Boxes', 19) + '<span>Остатки</span>' + icon('ChevronRight', 13) +
+          icon('Truck', 19) + '<span>Отгрузка</span></div></div>' +
+      '</section>' +
+      '<div class="entry-access">' +
+        '<section class="entry-form"><h2>Ваш кабинет</h2>' +
+          op('Войти', 'login', {}, loginField('Логин') + passwordField('password', 'Пароль'), (f) => f) +
+          '<small>Первый логин и временный пароль выдаёт руководитель.</small></section>' +
+        '<section class="entry-help"><h2>Как помогает УРУСОВ</h2><p>Посмотрите, как устроена работа склада, без входа в кабинет.</p>' +
+          action(bind(publicOverview), icon('Play', 18) + 'Посмотреть демо' + arrow, 'entry-overview') +
+        '</section>' +
+      '</div><footer class="entry-footer">' + documentLink() + '</footer></main>'
     );
   const p = me().profile;
   const activation =

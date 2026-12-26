@@ -18,12 +18,37 @@ from tests.legal_fixture import bundle
 from tests.mobile import mobile
 
 
+def public_entry(browser, origin):
+    """Cover compact phones, wide phones, tablet and desktop without signing in."""
+    for width, height in ((320, 568), (375, 667), (393, 852), (430, 932), (768, 1024), (1280, 800)):
+        page = browser.new_page(viewport={"width": width, "height": height})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(origin)
+        page.locator(".entry-public").wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        assert page.get_by_role("button", name="Войти", exact=True).count() == 1
+        assert page.locator(".entry-photo img").evaluate("i=>i.decode().then(()=>i.naturalWidth>0)")
+        assert page.locator("[name=login]").is_visible()
+        page.get_by_role("button", name="Посмотреть демо").click()
+        assert page.locator("dialog[open] .entry-demo").count() == 5
+        page.locator("dialog .entry-demo summary").first.click()
+        assert page.locator("dialog .entry-demo output").first.is_visible()
+        assert page.locator("dialog").evaluate("d=>d.scrollWidth<=d.clientWidth")
+        page.get_by_role("button", name="Закрыть", exact=True).click()
+        assert not page.locator("dialog[open]").count()
+        assert not errors, errors
+        page.close()
+        print(f"Public entry {width}x{height} OK", flush=True)
+
+
 def run(origin, first):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
             args=["--no-sandbox"],
         )
+        public_entry(browser, origin)
         errors = []
 
         reverse = os.getenv("URUSOV_MOBILE_LEAD") == "1"

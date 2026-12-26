@@ -60,6 +60,7 @@ ASSETS = {
             "install.js",
             "views/documents.js",
             "media/header-reference.webp",
+            "media/forest-reference.jpg",
             "index.html",
             "theme.css",
             "operations.css",
