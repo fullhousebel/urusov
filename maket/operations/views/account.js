@@ -46,7 +46,7 @@ function entry() {
   if (!data)
     return (
       '<main>' +
-      title('УРУСОВ') +
+      '<div class="heading entry-brand"><img src="media/emblem.png" alt="" width="56" height="56"><div><h1>УРУСОВ</h1><p>Платформа управления фулфилментом</p></div></div>' +
       card(
         op('Войти', 'login', {}, loginField('Логин') + passwordField('password', 'Пароль'), (f) => f) +
           '<small>Первый логин и одноразовый пароль выдаёт руководитель. Если забыл пароль, обратись к нему.</small>' +
@@ -93,7 +93,7 @@ function logout() {
   return btn('Выйти из аккаунта', () => sheet('Завершить сеанс?', op('Выйти', 'logout', {})));
 }
 function shellHeader() {
-  const mark = '<span class="elbrus-strip"><img src="media/header-reference.webp" alt="УРУСОВ"></span>';
+  const mark = '<span class="brand-lockup"><img src="media/emblem.png" alt="" width="46" height="46"><span class="brand-wordmark">УРУСОВ</span><span class="brand-mountains" aria-hidden="true"></span></span>';
   const top =
     '<div class="brand-bar">' +
     action('go:hub', mark, 'elbrus-link') +

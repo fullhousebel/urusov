@@ -190,7 +190,7 @@ form .cta {
 .gate-cover img {
   width: 76px;
   margin: 32px 0;
-  border-radius: 18px;
+  border-radius: 12px;
 }
 dialog[aria-labelledby='legal-title'] {
   margin: auto;

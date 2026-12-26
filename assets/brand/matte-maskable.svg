@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 2048 2048">
+<defs>
+<linearGradient id="navy" x1="0%" y1="0%" x2="95%" y2="100%"><stop stop-color="#1b4162"/><stop offset=".36" stop-color="#0b223c"/><stop offset="1" stop-color="#04101f"/></linearGradient>
+<radialGradient id="light"><stop stop-color="#75bbe5" stop-opacity=".13"/><stop offset="1" stop-color="#75bbe5" stop-opacity="0"/></radialGradient>
+<linearGradient id="metal" x1="0%" y1="0%" x2="36%" y2="100%"><stop stop-color="#ffffff"/><stop offset=".38" stop-color="#edf6fa"/><stop offset=".72" stop-color="#c1d4e4"/><stop offset="1" stop-color="#91abc2"/></linearGradient>
+<linearGradient id="green" x2="0%" y2="100%"><stop stop-color="#307f55"/><stop offset="1" stop-color="#12482f"/></linearGradient>
+<linearGradient id="blue" x1="0%" y1="0%" x2="100%" y2="100%"><stop stop-color="#3d92cc"/><stop offset="1" stop-color="#1b527e"/></linearGradient>
+<filter id="raised" x="-14%" y="-14%" width="125%" height="130%"><feGaussianBlur in="SourceAlpha" stdDeviation="11" result="blur"/><feOffset in="blur" dx="10" dy="18" result="moved"/><feFlood flood-color="#020810" flood-opacity=".82"/><feComposite in2="moved" operator="in" result="shadow"/><feMerge><feMergeNode in="shadow"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<path fill="url(#navy)" d="M0 0h2048v2048H0z"/><ellipse cx="450" cy="210" rx="1500" ry="1150" fill="url(#light)"/>
+<path fill="url(#green)" d="M1110 1550Q1260 1340 1510 1180L2048 845V1455Q1550 1410 1110 1550Z"/>
+<path fill="url(#blue)" d="M1070 2048Q1240 1715 1570 1530Q1760 1450 2048 1410V2048Z"/>
+<g transform="translate(1024 1024) scale(.65) translate(-1024 -1024)"><path fill="url(#metal)" filter="url(#raised)" d="M95 675 690 310 813 369 1195 118 1912 570 1380 366 1330 448 1170 326 879 518 1005 318 617 562 633 449Z"/>
+<!-- The original angular wolf contours and characteristic negative-space details -->
+<path fill="url(#metal)" filter="url(#raised)" fill-rule="evenodd" d="M507 616 886 746 1115 687 1223 721 1523 630 1539 652 1461 694 1547 737 1544 791Q1538 819 1511 830L1430 871 1332 958 1524 884 1520 935Q1513 968 1480 990L1228 1133 1148 1200 1041 1311 873 1548 890 1278 1013 1116 711 1221 891 880 620 1060Q531 1158 473 1298L389 1531Q535 1415 776 1305L777 1576 792 1740Q950 1582 1120 1522 1540 1368 1990 1380L2048 1382V1420Q1740 1420 1460 1540 1120 1670 708 1988Q639 1790 620 1538 438 1660 270 1874L346 1377Q185 1518 53 1691 115 1472 228 1310L394 1101 229 1107 529 906 508 750Z M575 713 621 887 764 808Z M976 831 1126 768 1230 787 1132 837Z"/>
+</g></svg>

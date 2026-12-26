@@ -11,7 +11,7 @@ const safe = (v) =>
     .replaceAll('"', '&quot;');
 const icon = (name, size = 21) => icons[name].replaceAll('SIZE', size);
 const brand =
-  '<div class="brand"><img src="../media/mark.webp" alt=""><div>УРУСОВ<em>Фулфилмент</em></div></div>';
+  '<div class="brand"><img src="media/emblem.png" alt=""><div>УРУСОВ<em>Фулфилмент</em></div></div>';
 const arrow = icon('ChevronRight', 17);
 const action = (a, label, cls = '') =>
   `<button type="button" class="${cls}" data-act="${a}">${label}</button>`;
@@ -183,7 +183,7 @@ function render() {
     document.documentElement.dataset.mp = 'entry';
     if (data?.pending) {
       app.innerHTML =
-        '<main class="gate-cover" aria-hidden="true"><img src="media/touch-180.png" alt=""></main>';
+        '<main class="gate-cover" aria-hidden="true"><img src="media/emblem.png" alt=""></main>';
       gate();
     } else app.innerHTML = entry();
     return;

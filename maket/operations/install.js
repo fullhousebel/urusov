@@ -50,7 +50,7 @@ function installBanner() {
   }
   return (
     '<aside id="install-banner" aria-label="Установка УРУСОВ">' +
-    '<img src="media/touch-180.png" alt="" width="44" height="44">' +
+    '<img src="media/emblem.png" alt="" width="44" height="44">' +
     '<div><b>УРУСОВ на главном экране</b><small role="status">' +
     installHint() +
     '</small></div>' +
