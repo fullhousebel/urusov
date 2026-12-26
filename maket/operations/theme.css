@@ -21,6 +21,6 @@
  --orders-bg:#eee1cf;
  --orders-ink:#30271e;
 }
-:root[data-operations][data-tone] :is(.switch,.hub-pill,.cta:not(.light),nav [aria-current]) {
+:root[data-operations][data-tone] .cta:not(.light) {
  box-shadow:inset 0 0 0 1px #ffffff25;
 }

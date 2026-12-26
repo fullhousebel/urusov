@@ -1,6 +1,6 @@
 # УРУСОВ · передача Пуфику
 
-[Ветка `feature/first-login-consents`](integration-candidate-26.md) на основе `0a83343`. Для уже работающего сервера см. [обязательный порядок миграции и документов](app-documents.md). Это отдельный выпуск для проверки и установки. Домен, сеть, публикацию, шапку и визуальную доводку ведёт Пуфик. Ветка ничего не разворачивает. Скрипты старого статического демо к этому выпуску неприменимы.
+[Ветка `feature/cabinet-integrity`](integration-candidate-26.md) на основе `d1f1bc4`. Для уже работающего сервера см. [обязательный порядок миграции и документов](app-documents.md). Это отдельный выпуск для проверки и установки. Домен, сеть, публикацию, шапку и визуальную доводку ведёт Пуфик. Ветка ничего не разворачивает. Скрипты старого статического демо к этому выпуску неприменимы.
 
 ## Границы
 
@@ -20,7 +20,10 @@
 python3 -m venv /tmp/urusov-check-venv
 /tmp/urusov-check-venv/bin/python -m pip install -r tests/requirements.txt
 /tmp/urusov-check-venv/bin/python -m unittest -v
+/tmp/urusov-check-venv/bin/python -m tests.release_migration -v
 CHROMIUM=/usr/bin/chromium /tmp/urusov-check-venv/bin/python -m tests.browser
+URUSOV_MOBILE_LEAD=1 CHROMIUM=/usr/bin/chromium /tmp/urusov-check-venv/bin/python -m tests.browser
+CHROMIUM=/usr/bin/chromium /tmp/urusov-check-venv/bin/python -m tests.browser_audit
 ```
 
 ## Установка после разрешения на выпуск

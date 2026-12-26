@@ -132,7 +132,8 @@ function shellHeader() {
     action('go:hub', mark, 'elbrus-link') +
     round('go:profile', 'UserRound', 'Профиль', 'account-shortcut') +
     '</div>';
-  const mpControl = market && page !== 'hub'
+  const inMarket = market && page !== 'hub';
+  const mpControl = inMarket
     ? action('go:hub', marketplaceMark(market) + icon('ChevronDown', 14), 'context-button market-context')
     : '';
   const store = lead()
@@ -146,7 +147,7 @@ function shellHeader() {
     '<div class="work-context">' +
     action('go:' + (factory() ? 'factory' : 'home'), 'Склад УРУСОВ', 'context-button') +
     mpControl +
-    (page === 'hub' ? '' : action(lead() ? bind(pickShop) : 'go:profile', store + icon('ChevronDown', 13), 'context-store')) +
+    (inMarket ? action(lead() ? bind(pickShop) : 'go:profile', '<span>' + store + '</span>' + icon('ChevronDown', 13), 'context-store') : '') +
     '</div></header>'
   );
 }
@@ -154,27 +155,22 @@ function pickShop() {
   sheet(
     'Магазин',
     [['', 'Все магазины'], ...opts(shops())]
-      .map(([key, l]) =>
-        btn(safe(l), async () => {
-          scope = key;
-          await refresh('home');
-        }),
-      )
+      .map(([key, l]) => btn(safe(l), () => navigate('home', market, key)))
       .join(''),
   );
 }
-function hub() {
-  const available = choices();
+function hub(destination = 'home') {
+  const intro = {
+    home: 'Операции по выбранному маркетплейсу. Физический остаток склада общий.',
+    jobs: 'Выбери площадку для поставок ФБО.',
+    chats: 'Выбери площадку для чатов.',
+  };
   return (
     title('Выбор площадки') +
-    '<p class="hub-intro">Операции по выбранному маркетплейсу. Физический остаток склада общий.</p>' +
+    '<p class="hub-intro">' + intro[destination] + '</p>' +
     '<div class="market-tiles">' +
-    available.map((m) =>
-      action(bind(async () => {
-        market = m;
-        scope = '';
-        await refresh('home');
-      }),
+    choices().map((m) =>
+      action(bind(() => navigate(destination, m, '')),
         marketplaceMark(m) +
         '<span class="market-tile-copy"><strong>' +
           (lead() ? 'Кабинеты площадки' : safe(me().shops[m] || 'Мой кабинет')) +
@@ -401,7 +397,7 @@ function profile() {
         ) +
         (!factory()
           ? panel(row('go:users', 'Users', 'Пользователи', 'Коллеги и магазины')) +
-            cta('go:hub', 'К выбору площадки') +
+            (choices().length ? cta('go:hub', 'К выбору площадки') : '') +
             (!lead() ? card(sharing('stock') + sharing('free')) : '')
           : '') +
         card(

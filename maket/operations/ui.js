@@ -10,8 +10,6 @@ const safe = (v) =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
 const icon = (name, size = 21) => icons[name].replaceAll('SIZE', size);
-const brand =
-  '<div class="brand"><img src="media/emblem.png" alt=""><div>УРУСОВ<em>Фулфилмент</em></div></div>';
 const arrow = icon('ChevronRight', 17);
 const action = (a, label, cls = '') =>
   `<button type="button" class="${cls}" data-act="${a}">${label}</button>`;
@@ -28,7 +26,6 @@ const row = (a, sym, title, detail, tone = '') =>
   );
 const group = (title, link = '') => `<div class="line group"><h2>${title}</h2>${link}</div>`;
 const pair = (name, value) => `<div class="line"><span>${name}</span><b>${value}</b></div>`;
-const link = (a, l) => action(a, l + arrow, 'link');
 const stack = (content) => '<div class="stack">' + content + '</div>';
 const panel = (content) => '<section class="panel">' + content + '</section>';
 const markets = ['Ozon', 'Wildberries'],
@@ -49,7 +46,7 @@ const me = () => data.me,
   lead = () => me().role === 'lead',
   factory = () => ['approve', 'dispatch'].includes(me().role);
 const feature = (k) => me().flags.includes(k),
-  choices = () => (lead() ? markets : Object.keys(me().shops));
+  choices = () => (lead() ? markets : markets.filter((m) => Object.hasOwn(me().shops, m)));
 const sum = (list, fn) => list.reduce((n, x) => n + fn(x), 0);
 const who = (id) => data.people?.find((p) => p.id === id);
 const display = (p) =>
@@ -122,12 +119,7 @@ async function api(path, args, nonce, portraitConsent) {
   });
   const out = await r.json();
   if (!r.ok) {
-    if (r.status === 401 && path !== 'login') {
-      data = null;
-      page = 'home';
-      scope = market = '';
-      render();
-    }
+    if (r.status === 401 && path !== 'login') signedOut();
     if (r.status === 428 || (r.status === 409 && (path === 'agreements' || path === 'avatar'))) await refresh();
     throw Error(out.error || 'Обнови данные');
   }
@@ -140,17 +132,7 @@ async function send(path, args, node) {
     node.previous = key;
   }
   const result = await api(path, args, node.nonce);
-  if (['logout', 'revoke_sessions'].includes(path)) {
-    data = null;
-    scope = market = '';
-    page = 'home';
-    render();
-    return;
-  }
-  if (path === 'setup' || path === 'login') {
-    page = 'home';
-    scrollTo(0, 0);
-  }
+  if (['logout', 'revoke_sessions'].includes(path)) return signedOut();
   if (result.temporary) return issued(result);
   if (result.repeated && ['invite', 'reset'].includes(path)) {
     await refresh();
@@ -158,23 +140,40 @@ async function send(path, args, node) {
   }
   await refresh();
 }
-async function refresh(next = page) {
-  const previous = data?.me?.id;
-  data = await api('state');
-  if (data.pending || data.setup) {
-    page = 'home';
-    scope = market = '';
-    render();
-    return;
-  }
-  if (data.me.id !== previous) {
-    market = '';
-    scope = '';
-    next = 'home';
-  }
-  if (!choices().includes(market)) market = choices()[0] || '';
-  page = next;
+function signedOut() {
+  data = null;
+  scope = market = '';
+  page = 'home';
   render();
+  scrollTo(0, 0);
+}
+async function refresh(next = page, nextMarket = market, nextScope = scope) {
+  const previous = data;
+  data = await api('state');
+  // Apply context only after a successful refresh. Never infer a selection
+  // from the first assigned shop, even for a single-market account.
+  const entering = !previous?.me || previous.setup || previous.me.id !== data.me?.id;
+  if (data.pending || data.setup) {
+    scope = market = '';
+    page = 'home';
+  } else {
+    const allowed = choices();
+    if (entering || (nextMarket && !allowed.includes(nextMarket))) {
+      nextMarket = nextScope = '';
+      next = allowed.length ? 'hub' : 'home';
+    }
+    market = nextMarket;
+    scope = nextScope && shops().some((p) => p.id === nextScope) ? nextScope : '';
+    page = next;
+    if (factory() && page !== 'profile') page = 'factory';
+    else if (!allowed.length && page === 'hub') page = 'home';
+  }
+  render();
+  if (entering) scrollTo(0, 0);
+}
+async function navigate(next, nextMarket = market, nextScope = scope) {
+  await refresh(next, nextMarket, nextScope);
+  scrollTo(0, 0);
 }
 function render() {
   dialog.close();
@@ -189,7 +188,6 @@ function render() {
     } else app.innerHTML = entry();
     return;
   }
-  if (factory() && !['profile', 'factory'].includes(page)) page = 'factory';
   document.documentElement.dataset.mp =
     !market || page === 'hub' ? 'hub' : market === markets[0] ? 'ozon' : 'wb';
   const view = {
@@ -207,7 +205,9 @@ function render() {
     report: ownerReport,
     chats,
   };
-  app.innerHTML = shellHeader() + '<main>' + view[page]() + '</main>' + nav();
+  const needsMarket = !market && choices().length && ['jobs', 'chats'].includes(page);
+  const screen = needsMarket ? hub(page) : view[page]();
+  app.innerHTML = shellHeader() + '<main>' + screen + '</main>' + nav();
   if (page === 'profile') el('#profile-documents').ontoggle = loadProfileDocuments;
 }
 async function run(fn, node) {
@@ -248,10 +248,7 @@ document.addEventListener('click', (e) => {
   const [act, arg] = target.dataset.act.split(':');
   run(async () => {
     if (act === 'fn') await actions[arg](target);
-    if (act === 'go') {
-      await refresh(arg);
-      scrollTo(0, 0);
-    }
+    if (act === 'go') await navigate(arg);
     if (act === 'close') dialog.close();
   });
 });

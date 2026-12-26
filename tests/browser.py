@@ -16,6 +16,7 @@ from server.core import init, transaction
 from server.documents import publish
 from tests.legal_fixture import bundle
 from tests.mobile import mobile
+from tests.navigation import choose_market
 
 
 def public_entry(browser, origin):
@@ -126,25 +127,21 @@ def run(origin, first):
                 phone="+70000000000",
             )
             click(page, "Активировать кабинет")
-            page.get_by_role("heading", name="Главная").wait_for()
-            page.locator("#install-banner").wait_for()
+            page.get_by_role("heading", name="Выбор площадки").wait_for()
+            assert not page.locator("#install-banner").count()
             return permanent
 
         def check_marketplace_picker(page):
-            page.locator(".market-context").click()
-            page.get_by_role("heading", name="Выбор площадки").wait_for()
             assert page.locator(".market-tiles .market-tile").count() == 2
             assert page.locator(".market-tiles .market-mark").count() == 2
             assert page.locator(".market-context").count() == 0
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            for market, theme in (("Wildberries", "wb"), ("Ozon", "ozon")):
-                page.locator(".market-tile").filter(has=page.get_by_alt_text(market, exact=True)).click()
-                page.get_by_role("heading", name="Главная").wait_for()
-                assert page.locator("html").get_attribute("data-mp") == theme
-                assert page.locator(".market-context img").get_attribute("alt") == market
+            for market in ("Wildberries", "Ozon"):
+                choose_market(page, market)
+                page.locator("#install-banner").wait_for()
                 assert page.locator("nav").evaluate("n=>getComputedStyle(n).position==='fixed'")
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-                if theme == "wb":
+                if market == "Wildberries":
                     page.locator(".market-context").click()
                     page.get_by_role("heading", name="Выбор площадки").wait_for()
             print("Marketplace picker and fixed navigation OK", flush=True)
@@ -195,8 +192,9 @@ def run(origin, first):
         click(b, "Выйти")
         fill(b, login="ПОЛЬЗОВАТЕЛЬ2", password=new_pass)
         click(b, "Войти")
-        b.get_by_role("heading", name="Главная").wait_for()
+        choose_market(b)
         a.reload()
+        choose_market(a)
         a.locator('[data-act="go:users"]').first.click()
         a.locator("button.item").filter(has_text="Селлер").first.click()
         a.locator("dialog summary").filter(has_text="сбросить пароль").click()
@@ -212,7 +210,7 @@ def run(origin, first):
         recovered = secrets.token_urlsafe(16)
         fill(b, password=recovered, repeat=recovered)
         click(b, "Сохранить пароль")
-        b.get_by_role("heading", name="Главная").wait_for()
+        choose_market(b)
         click(b, "Приём")
         click(b, "Новая поставка")
         fill(b, model="Модель", sku="арт", pieces=60, boxes=5)
@@ -225,6 +223,7 @@ def run(origin, first):
         click(a, "Подтвердить приёмку")
         a.locator("dialog").wait_for(state="hidden")
         b.reload()
+        choose_market(b)
         b.get_by_text("58 шт", exact=False).wait_for()
         for page in [a, b]:
             for text in ["Остатки", "ФБО", "Чаты", "Приём", "Главная"]:
@@ -250,6 +249,7 @@ def run(origin, first):
         click(b, "Записать заказ")
         b.get_by_text("заказ · К сборке").wait_for()
         a.reload()
+        choose_market(a)
         a.locator(".finance-card").click()
         a.locator("summary").filter(has_text="Тарифы").click()
         fill(a, price=30)
@@ -263,17 +263,20 @@ def run(origin, first):
             has_text="Пока нет записей"
         ).first.wait_for()
         b.reload()
+        choose_market(b)
         b.locator(".finance-card").filter(has_text="180").wait_for()
         b.locator(".finance-card").click()
         fill(b, amount=180)
         click(b, "Средства доступны к получению")
         b.get_by_text("Ожидает подтверждения", exact=False).wait_for()
         a.reload()
+        choose_market(a)
         a.locator(".finance-card").click()
         fill(a, received=160)
         click(a, "Подтвердить получение")
         a.get_by_text("Нет ожидающих платежей").wait_for()
         b.reload()
+        choose_market(b)
         b.locator(".finance-card").filter(has_text="20").wait_for()
         click(b, "ФБО")
         click(b, "Новая заявка")
@@ -295,7 +298,7 @@ def run(origin, first):
         print("Chromium OK")
 
 
-def main():
+def main(scenario=run):
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -325,7 +328,7 @@ def main():
                             break
                     except OSError:
                         time.sleep(0.1)
-                run(origin, first)
+                scenario(origin, first)
             finally:
                 server.terminate()
                 server.wait()

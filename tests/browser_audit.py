@@ -1,0 +1,200 @@
+"""Viewport and navigation checks, only against the temporary DB in tests.browser.main."""
+
+import os
+import time
+
+from playwright.sync_api import sync_playwright
+
+from server import accounts, core, documents
+from tests.browser import main
+from tests.legal_fixture import choice
+from tests.navigation import choose_market
+
+SIZES = (
+    (320, 568),
+    (568, 320),
+    (375, 667),
+    (375, 812),
+    (393, 852),
+    (430, 932),
+    (768, 1024),
+    (1280, 800),
+)
+
+
+def sessions():
+    """No login or password needed for synthetic, already activated role fixtures."""
+    tokens = {}
+    with core.transaction() as db:
+        db.execute("UPDATE users SET temporary=0,expires=NULL WHERE role='lead'")
+        for role in ("seller", "owner", "approve", "dispatch"):
+            shops = {"Wildberries": "Магазин" * 10} if role == "seller" else {}
+            db.execute(
+                "INSERT INTO users(id,login,password,role,profile,shops,flags,temporary) VALUES(?,?,?,?,'{}',?,'[]',0)",
+                (core.uid(), role, "unused", role, core.dump(shops)),
+            )
+        for user, role in db.execute("SELECT id,role FROM users").fetchall():
+            docs = documents.current(db, user)
+            documents.record(
+                core.Work(db, user),
+                {
+                    key: choice(docs[key], status)
+                    for key, status in documents.REQUIRED.items()
+                },
+            )
+            tokens[role] = accounts.session(db, user, int(time.time()))
+    return tokens
+
+
+def sweep(page, label, *, modal=False, last=None):
+    """Fixed navigation must not cover the last action. A dialog must scroll on its own."""
+    for width, height in SIZES:
+        page.set_viewport_size(dict(width=width, height=height))
+        failure = page.evaluate(
+            """async ([modal, last]) => {
+                await document.fonts.ready;
+                const root = document.documentElement;
+                if (root.scrollWidth > innerWidth + 1) return 'document width';
+                const nav = document.querySelector('nav');
+                const head = document.querySelector('header');
+                if (nav && (getComputedStyle(nav).position !== 'fixed' ||
+                    nav.getBoundingClientRect().bottom > innerHeight + 1)) return 'navigation';
+                const body = document.querySelector('dialog[open] .sheet-body');
+                if (modal) {
+                    const close = document.querySelector('dialog button[data-act="close"]');
+                    if (!body || body.clientHeight < 50 || body.scrollWidth > body.clientWidth + 1)
+                        return 'dialog size';
+                    body.scrollTop = body.scrollHeight;
+                    const rect = close.getBoundingClientRect();
+                    if (rect.top < 0 || rect.right > innerWidth ||
+                        !close.contains(document.elementFromPoint(rect.x + 10, rect.y + 10)))
+                        return 'close';
+                } else {
+                    window.scrollTo({top:root.scrollHeight,behavior:'instant'});
+                    if (head && head.getBoundingClientRect().top < -1) return 'header';
+                }
+                if (last) {
+                    const action = document.querySelector(last).getBoundingClientRect();
+                    const limit = modal ? body.getBoundingClientRect().bottom : nav.getBoundingClientRect().top;
+                    if (action.bottom > limit + 1 || action.bottom > innerHeight) return 'last button';
+                }
+                if (body) body.scrollTop = 0;
+                else window.scrollTo({top:0,behavior:'instant'});
+            }""",
+            [modal, last],
+        )
+        assert not failure, (label, width, height, failure)
+    print(label, len(SIZES), "sizes OK", flush=True)
+
+
+def audit(origin, _first):
+    tokens = sessions()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(
+            executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium")
+        )
+        page = browser.new_page()
+        page.set_default_timeout(12000)
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+
+        def enter(role, heading):
+            page.context.add_cookies(
+                [dict(name="local_urusov", value=tokens[role], url=origin)]
+            )
+            page.goto(origin)
+            page.get_by_role("heading", name=heading, exact=True).wait_for()
+            assert page.locator("html").get_attribute("data-mp") == "hub"
+
+        def click(label):
+            page.get_by_role("button", name=label, exact=True).click()
+
+        enter("lead", "Выбор площадки")
+        sweep(page, "Picker", last=".hub-foot .item")
+        # A failed refresh must not silently apply the requested shop or its palette.
+        page.route(
+            "**/api/state",
+            lambda route: route.fulfill(
+                status=503, json={"error": "Temporary failure"}
+            ),
+            times=1,
+        )
+        page.get_by_alt_text("Ozon", exact=True).click()
+        page.get_by_text("Temporary failure").wait_for()
+        click("Обновить")
+        page.locator("dialog").wait_for(state="hidden")
+        assert page.locator(".market-tile").count() == 2
+        assert (
+            page.evaluate(
+                "getComputedStyle(document.documentElement).getPropertyValue('--paper').trim()"
+            )
+            == "#081b10"
+        )
+        assert not page.get_by_text("Текущая площадка").count()
+        click("ФБО")
+        page.get_by_text("Выбери площадку для поставок ФБО.").wait_for()
+        choose_market(page, "Wildberries", "Поставки ФБО")
+        sweep(page, "FBO")
+        page.locator(".market-context").click()
+        choose_market(page)
+        sweep(page, "Ozon")
+        # Exercise the real card and dialog with long, synthetic display strings.
+        page.set_viewport_size(dict(width=320, height=568))
+        amount = page.locator(".finance-card strong")
+        amount.evaluate("el => el.textContent = '9 999 999 999,00 ₽'")
+        assert amount.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        page.locator(".context-store").click()
+        page.set_viewport_size(dict(width=568, height=320))
+        title = page.locator(".sheet-head h2")
+        title.evaluate("el => el.textContent = 'Модель'.repeat(60)")
+        assert title.evaluate(
+            "el => el.clientHeight <= innerHeight * 0.3 && el.scrollHeight > el.clientHeight"
+        )
+        assert page.locator(".sheet-body").evaluate("el => el.clientHeight > 50")
+        page.locator("dialog").get_by_role(
+            "button", name="Все магазины", exact=True
+        ).click()
+        page.locator("dialog").wait_for(state="hidden")
+        click("Приём")
+        click("Новая поставка")
+        click("Ещё позиция")
+        assert page.locator("dialog [name=model]").count() == 2
+        click("Заявить поставку")
+        assert page.locator("dialog input:invalid").count()
+        sweep(page, "Intake", modal=True, last="dialog form button[type=submit]")
+        page.keyboard.press("Escape")
+        page.locator("dialog").wait_for(state="hidden")
+        click("Профиль")
+        page.locator("#install-control").wait_for()
+        sweep(page, "Profile")
+        page.locator(".elbrus-link").click()
+        page.locator(".hub-foot button").click()
+        click("Создать пользователя")
+        sweep(page, "New user", modal=True, last="dialog form button[type=submit]")
+        click("Закрыть")
+        page.locator("dialog").wait_for(state="hidden")
+        enter("seller", "Выбор площадки")
+        assert page.locator(".market-tile").count() == 1
+        sweep(page, "Single store", last=".hub-foot .item")
+        click("Чаты")
+        page.get_by_text("Выбери площадку для чатов.").wait_for()
+        choose_market(page, "Wildberries", "Чаты")
+        click("Главная")
+        page.get_by_role("heading", name="Главная").wait_for()
+        sweep(page, "Wildberries")
+        enter("owner", "Главная")
+        assert not page.locator(".market-context,.market-tile").count()
+        for role in ("approve", "dispatch"):
+            enter(role, "Приём с фабрики")
+            assert not page.locator("nav,.market-tile").count()
+            click("Профиль")
+            page.get_by_role("heading", name="Профиль").wait_for()
+            click("Склад УРУСОВ")
+            page.get_by_role("heading", name="Приём с фабрики").wait_for()
+        assert not errors, errors
+        print("Roles OK", flush=True)
+        browser.close()
+
+
+if __name__ == "__main__":
+    main(audit)

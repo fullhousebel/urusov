@@ -3,6 +3,7 @@
 from server.core import transaction
 from server.documents import publish
 from tests.legal_fixture import bundle
+from tests.navigation import choose_market
 
 
 def mobile(pw, browser, origin, password):
@@ -34,6 +35,7 @@ def mobile(pw, browser, origin, password):
         page.fill("[name=login]", "chief01")
         page.fill("[name=password]", password)
         click("Войти")
+        choose_market(page)
         banner = page.locator("#install-banner")
         banner.wait_for()
         fits()
@@ -50,11 +52,12 @@ def mobile(pw, browser, origin, password):
         click("Скрыть до обновления страницы")
         assert not banner.count()
         page.reload()
+        choose_market(page)
         banner.wait_for()
         click("Больше не показывать")
         assert not banner.count()
         page.reload()
-        page.get_by_role("heading", name="Главная").wait_for()
+        choose_market(page)
         assert not banner.count()
         assert page.evaluate("Object.keys(localStorage)") == ["urusov.hideInstall"]
         click("Профиль")
