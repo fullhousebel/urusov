@@ -99,7 +99,7 @@ def bootstrap(db, login, password):
             ident,
             login_name(login),
             password_hash(password),
-            dump({"name": "Таулан"}),
+            dump({}),
             now + TEMP,
         ),
     )
@@ -202,9 +202,17 @@ def setup_needed(w):
 
 def personal_login(w, value):
     login = login_name(value)
-    check(login != w.u["login"], "Укажи новый логин")
+    if setup_needed(w):
+        check(
+            login != login_name(w.u["login"], legacy=True),
+            "Укажи личный логин вместо временного",
+        )
+    else:
+        check(value != w.u["login"], "Укажи новый логин")
     conflict(
-        not w.db.execute("SELECT 1 FROM users WHERE login=?", (login,)).fetchone(),
+        not w.db.execute(
+            "SELECT 1 FROM users WHERE login=? AND id<>?", (login, w.me)
+        ).fetchone(),
         "Логин уже занят",
     )
     return login
@@ -254,6 +262,7 @@ def setup(w, data):
     phone = re.sub(r"[ ()-]", "", profile["phone"])
     check(re.fullmatch(r"\+?[0-9]{10,15}", phone), "Введи телефон с кодом страны")
     profile["phone"] = phone
+    profile["loginDisplay"] = data["login"]
     email = profile["email"]
     check(
         not email
@@ -280,8 +289,8 @@ def credentials(w, data, ip):
         return None
     if "login" in data:
         w.db.execute(
-            "UPDATE users SET login=? WHERE id=?",
-            (personal_login(w, data["login"]), w.me),
+            "UPDATE users SET login=?,profile=json_set(profile,'$.loginDisplay',?) WHERE id=?",
+            (personal_login(w, data["login"]), data["login"], w.me),
         )
         return rotate(w, "login_changed")
     w.db.execute(
@@ -362,7 +371,10 @@ def reset(w: Work, target: Id):
         ),
     )
     w.db.execute("DELETE FROM sessions WHERE uid=?", (target,))
-    w.db.execute("DELETE FROM failures WHERE subject=?", (digest(p["login"]),))
+    w.db.execute(
+        "DELETE FROM failures WHERE subject=?",
+        (digest(login_name(p["login"], legacy=True)),),
+    )
     return target
 
 

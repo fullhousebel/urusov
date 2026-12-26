@@ -105,7 +105,9 @@ class Api(Base):
         token = res["temporary"]
         self.post(b, "login", login=res["login"], password=token)
         self.assertNotIn("people", b.get("/api/state").json())
-        self.post(b, "agreements", 403)
+        self.post(b, "agreements", 422)
+        self.post(b, "payment", 428, market=O, amount=10)
+        accept(b)
         self.post(b, "payment", 403, market=O, amount=10)
         password = secrets.token_urlsafe(18)
         setup = dict(
@@ -118,8 +120,6 @@ class Api(Base):
         )
         self.post(b, "setup", 422, **dict(setup, shops={O: "Подмена"}))
         self.post(b, "setup", **setup)
-        self.post(b, "payment", 428, market=O, amount=10)
-        accept(b)
         self.assertEqual(b.get("/api/state").json()["me"]["shops"], {O: "", Z: ""})
         self.post(b, "invite", 403, role="seller", markets=[O])
         self.post(b, "payment", 422, market=O, role="lead", amount=1)

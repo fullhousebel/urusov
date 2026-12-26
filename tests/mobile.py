@@ -34,9 +34,36 @@ def mobile(pw, browser, origin, password):
         page.fill("[name=login]", "chief01")
         page.fill("[name=password]", password)
         click("Войти")
+        banner = page.locator("#install-banner")
+        banner.wait_for()
+        fits()
+        if device.startswith("iPhone"):
+            click("Как установить")
+            assert "Safari" in page.locator("dialog").inner_text()
+            click("Закрыть")
+        else:
+            assert "Android" in banner.inner_text()
+            page.evaluate("installEvent=null;showInstalled()")
+            click("Установить")
+            assert "Chrome" in page.locator("dialog").inner_text()
+            click("Закрыть")
+        click("Скрыть до обновления страницы")
+        assert not banner.count()
+        page.reload()
+        banner.wait_for()
+        click("Больше не показывать")
+        assert not banner.count()
+        page.reload()
+        page.get_by_role("heading", name="Главная").wait_for()
+        assert not banner.count()
+        assert page.evaluate("Object.keys(localStorage)") == ["urusov.hideInstall"]
         click("Профиль")
         page.locator("#install-control").wait_for()
         fits()
+        assert (
+            page.locator("#install-control + #profile-documents:not([open])").count()
+            == 1
+        )
         assert page.locator(".avatar svg").count() == 1
         assert (
             page.evaluate("navigator.serviceWorker.ready.then(r=>r.scope)")
@@ -63,20 +90,23 @@ def mobile(pw, browser, origin, password):
               event.prompt=async()=>{window.prompted=true;return {outcome:'dismissed'}};
               window.dispatchEvent(event);
             }""")
+            assert "Можно установить" in page.locator("#install-control").inner_text()
             click("Установить приложение")
             assert page.evaluate("window.prompted")
             assert "Установлено" not in page.locator("#install-control").inner_text()
             page.evaluate("window.dispatchEvent(new Event('appinstalled'))")
         assert page.locator("#install-control").inner_text() == "Установлено"
-        click("Документы и соглашения")
-        page.locator("dialog [data-kind=portrait] button").first.click()
+        page.locator("#profile-documents > summary").click()
+        page.locator("#profile-documents .decision").first.wait_for()
+        assert page.locator("#profile-documents .decision").count() == 6
+        page.locator("#profile-documents [data-kind=portrait] button").first.click()
         page.locator("[name=portraitFile]").wait_for()
         page.set_input_files(
             "[name=portraitFile]", "maket/operations/media/touch-180.png"
         )
         click("Сохранить фото")
         page.locator(".avatar img").wait_for()
-        click("Документы и соглашения")
+        page.locator("#profile-documents > summary").click()
         click("Отозвать и удалить фото")
         page.locator(".avatar svg").wait_for()
         assert not page.evaluate("caches.keys()")

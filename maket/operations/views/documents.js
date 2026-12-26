@@ -17,22 +17,36 @@ const decisionStatus = {
   revoked: 'Согласие отозвано',
 };
 
-function readEdition(doc) {
+function readEdition(doc, extra = '') {
   return details(
     safe(doc.title) + ' · ред. ' + doc.version,
-    '<div class="edition">' + safe(doc.body) + '</div>',
+    '<div class="edition" tabindex="0">' + safe(doc.body) + '</div>' + extra,
   );
 }
 function documentLink() {
   return btn(documentTitle, async () => {
-    const docs = Object.values(await api(data && !data.setup ? 'agreements' : 'documents'));
-    sheet(
-      documentTitle,
-      !docs.length
-        ? awaitingApproval
-        : docs.map((doc) => (data && !data.setup ? decisionPanel(doc, false) : readEdition(doc))).join(''),
-    );
+    const docs = Object.values(await api('documents'));
+    sheet(documentTitle, docs.length ? docs.map((doc) => readEdition(doc)).join('') : awaitingApproval);
   });
+}
+function profileDocuments() {
+  return (
+    '<details id="profile-documents"><summary>' +
+    documentTitle +
+    '</summary><div class="stack"></div></details>'
+  );
+}
+async function loadProfileDocuments() {
+  const panel = this.lastElementChild;
+  if (!this.open || panel.childElementCount) return;
+  panel.innerHTML = '<small role="status">Загружаем документы…</small>';
+  try {
+    const docs = Object.values(await api('agreements'));
+    if (this.isConnected)
+      panel.innerHTML = docs.map((doc) => decisionPanel(doc, false)).join('') || awaitingApproval;
+  } catch (error) {
+    panel.textContent = error.message + ' Закрой список и открой снова.';
+  }
 }
 function changeFor(doc, status) {
   return { revision: doc.revision, status };
@@ -49,19 +63,31 @@ function decisionPanel(doc, first) {
     : doc.required
       ? 'Нужно подтверждение'
       : 'Разрешение не дано';
+  if (first && doc.required) {
+    const decline = doc.status
+      ? ''
+      : action(
+          bind(() => decide({ [doc.kind]: changeFor(doc, 'declined') })),
+          'Отказаться',
+          'link',
+        );
+    return (
+      '<section class="decision required" data-kind="' +
+      doc.kind +
+      '">' +
+      readEdition(doc, decline) +
+      (confirmed
+        ? '<small>' + status + '</small>'
+        : (doc.status ? '<small>Отказ сохранён. Без подтверждения вход закрыт.</small>' : '') +
+          tick(doc.kind, label, false, true)) +
+      '</section>'
+    );
+  }
   let control = '';
   if (confirmed && !doc.required) {
     control = btn(doc.kind === 'portrait' ? 'Отозвать и удалить фото' : 'Отозвать согласие', () =>
       decide({ [doc.kind]: changeFor(doc, 'revoked') }),
     );
-  } else if (!confirmed && doc.required && first) {
-    control = tick(doc.kind, label, false, true);
-    if (!doc.status)
-      control += action(
-        bind(() => decide({ [doc.kind]: changeFor(doc, 'declined') })),
-        'Отказаться',
-        'link',
-      );
   } else if (!confirmed && !doc.required) {
     if (first) {
       control = select(
@@ -97,17 +123,20 @@ function gate() {
   const docs = Object.values(data.pending);
   const body = !docs.length
     ? awaitingApproval + btn('Обновить', () => refresh())
-    : '<p>Нажми на название, чтобы прочитать документ. Для входа нужны только обязательные подтверждения.</p>' +
+    : '<small>Открой каждый документ по названию. Для входа нужны три подтверждения.</small>' +
       form(
         docs
           .filter((d) => d.required)
           .map((d) => decisionPanel(d, true))
           .join('') +
-          '<h2>По желанию</h2><small>Без разрешения необязательные cookies и фото отключены. Выбор можно изменить в профиле.</small>' +
-          docs
-            .filter((d) => !d.required)
-            .map((d) => decisionPanel(d, true))
-            .join(''),
+          details(
+            'По желанию · cookies и фото',
+            '<small>Без согласия отключены. Выбор можно изменить в профиле.</small>' +
+              docs
+                .filter((d) => !d.required)
+                .map((d) => decisionPanel(d, true))
+                .join(''),
+          ),
         'Подтвердить и продолжить',
         (f) => {
           const changes = {};
@@ -118,10 +147,21 @@ function gate() {
           return decide(changes);
         },
       );
-  sheet(documentTitle, body + op('Выйти из аккаунта', 'logout', {}));
+  sheet(
+    documentTitle,
+    body +
+      action(
+        bind(() => send('logout', {}, dialog)),
+        'Выйти из аккаунта',
+        'link',
+      ),
+  );
   dialog.querySelector('.sheet-head button').remove();
   dialog.querySelector('h2').id = 'legal-title';
   dialog.setAttribute('aria-labelledby', 'legal-title');
+  const heading = dialog.querySelector('h2');
+  heading.tabIndex = -1;
+  heading.focus();
 }
 function avatarControl() {
   const face = data.avatar ? '<img src="/api/avatar" alt="Моя фотография">' : icon('UserRound', 34);

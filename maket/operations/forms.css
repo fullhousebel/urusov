@@ -95,7 +95,8 @@ form .cta {
 .decision input[type='checkbox'] {
   flex-shrink: 0;
 }
-.decision select, #install-control .cta {
+.decision select,
+#install-control .cta {
   display: block;
   width: 100%;
   margin-top: 8px;
@@ -143,7 +144,7 @@ form .cta {
   width: 46px;
   color: var(--highlight);
 }
-.secret-field button[aria-pressed="true"]::after {
+.secret-field button[aria-pressed='true']::after {
   content: '';
   position: absolute;
   width: 22px;
@@ -178,4 +179,123 @@ form .cta {
 }
 .store-choice:not(:has(input:checked)) .live-field {
   display: none;
+}
+
+.gate-cover {
+  min-height: 100dvh;
+  background:
+    linear-gradient(160deg, #324b43, transparent 56%),
+    url('media/header-reference.webp') center / cover;
+}
+.gate-cover img {
+  width: 76px;
+  margin: 32px 0;
+  border-radius: 18px;
+}
+dialog[aria-labelledby='legal-title'] {
+  margin: auto;
+  width: min(440px, calc(100% - 24px));
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  --sheet-inset: 16px;
+  --sheet-height: 88dvh;
+}
+dialog[aria-labelledby='legal-title']::backdrop {
+  background: #05191499;
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+dialog[aria-labelledby='legal-title'] .sheet-body {
+  padding-block: 12px;
+}
+dialog[aria-labelledby='legal-title'] .sheet-body > .stack,
+dialog[aria-labelledby='legal-title'] form {
+  gap: 7px;
+}
+dialog[aria-labelledby='legal-title'] .sheet-body > .stack > .link {
+  justify-content: center;
+}
+.decision.required {
+  font-size: 14px;
+  padding-top: 2px;
+}
+.decision.required .row {
+  min-height: 36px;
+  line-height: 1.35;
+  cursor: pointer;
+}
+.decision.required summary {
+  color: var(--light);
+  padding-block: 9px;
+  line-height: 1.4;
+}
+.edition {
+  max-height: 40dvh;
+  overflow: auto;
+  font-size: 16px;
+  background: var(--recess);
+  padding: 12px;
+  border-radius: 10px;
+}
+#install-control small {
+  display: block;
+  margin-top: 9px;
+}
+#install-banner {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 12px 8px 10px 12px;
+  margin-bottom: 12px;
+  background: linear-gradient(120deg, var(--tint), var(--surface));
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  font-size: 15px;
+}
+#install-banner img {
+  border-radius: 12px;
+}
+#install-banner small {
+  display: block;
+  margin-top: 4px;
+  line-height: 1.35;
+}
+#install-banner .circle {
+  width: 40px;
+  height: 40px;
+  align-self: start;
+  background: transparent;
+}
+.install-actions {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.install-actions .cta,
+.install-actions .link {
+  flex: 1 1 auto;
+  width: auto;
+  min-height: 42px;
+  justify-content: center;
+  padding-inline: 8px;
+  font-size: 13px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #install-banner {
+    animation: install-in 320ms ease-out;
+  }
+  @keyframes install-in {
+    from {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
 }

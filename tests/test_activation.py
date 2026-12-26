@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from server import accounts, documents, shop_names
 from server.core import Problem, transaction, uid
-from tests.legal_fixture import accept, bundle
+from tests.legal_fixture import accept, bundle, choice
 from tests.test_live import Base, O, Z, client
 
 
@@ -65,6 +65,7 @@ class Activation(Base):
         self.assertEqual(new["login"], first["login"])
         b = client()
         self.post(b, "login", login=new["login"], password=new["temporary"])
+        accept(b)
         self.assertFalse(b.get("/api/state").json()["recovery"])
         self.post(b, "logout")
         self.post(b, "login", 401, login=new["login"], password=new["temporary"])
@@ -72,15 +73,60 @@ class Activation(Base):
             db.execute("UPDATE users SET expires=1 WHERE id=?", (other["id"],))
         self.post(b, "login", 401, login=other["login"], password=other["temporary"])
 
+    def test_no_profile_before_current_documents(self):
+        issued = self.issue()
+        b = client()
+        self.post(b, "login", login=issued["login"], password=issued["temporary"])
+        fields = profile("МоЙЛогин", secrets.token_urlsafe(16))
+        pending = b.get("/api/state").json()
+        self.assertEqual(set(pending), {"pending"})
+        self.post(b, "setup", 428, **fields)
+        self.post(
+            b, "credentials", 428, currentPassword=issued["temporary"], login="новый1"
+        )
+        docs = pending["pending"]
+        self.post(
+            b,
+            "agreements",
+            **{
+                k: choice(docs[k], "declined" if k == "personal" else status)
+                for k, status in documents.REQUIRED.items()
+            },
+        )
+        self.post(b, "setup", 428, **fields)
+        grant = b.get("/api/state").json()["pending"]["personal"]
+        self.post(b, "agreements", personal=choice(grant, "granted"))
+        self.assertTrue(b.get("/api/state").json()["setup"])
+        self.post(
+            b, "credentials", 403, currentPassword=issued["temporary"], login="новый1"
+        )
+        revised = bundle()
+        revised["documents"]["terms"].update(
+            version=2, body="Другая редакция для проверки"
+        )
+        with transaction() as db:
+            documents.publish(db, revised)
+        self.post(b, "setup", 428, **fields)
+        with transaction(False) as db:
+            row = db.execute(
+                "SELECT login,profile,temporary FROM users WHERE id=?", (issued["id"],)
+            ).fetchone()
+            self.assertEqual(tuple(row), (issued["login"], "{}", accounts.ACTIVATING))
+        new = b.get("/api/state").json()["pending"]["terms"]
+        self.post(b, "agreements", terms=choice(new, "accepted"))
+        self.post(b, "setup", **fields)
+        self.assertEqual(b.get("/api/state").json()["me"]["login"], fields["login"])
+
     def test_activation_recovery_and_rotation(self):
         invite = self.issue()
         b, c = client(), client()
         self.post(b, "login", login=invite["login"], password=invite["temporary"])
+        accept(b)
         password = "Я* 5😀z"
         fields = profile("ЁжИк-А", password)
         for invalid in [
             dict(login="abcde"),
-            dict(login=invite["login"]),
+            dict(login=invite["login"].upper()),
             dict(name=""),
             dict(surname=""),
             dict(phone=""),
@@ -92,10 +138,14 @@ class Activation(Base):
         ]:
             self.post(b, "setup", 422, **(fields | invalid))
         self.post(b, "setup", **fields)
-        self.assertEqual(set(b.get("/api/state").json()), {"pending"})
-        self.post(b, "credentials", 428, currentPassword=password, login="новый1")
-        accept(b)
         state = b.get("/api/state").json()["me"]
+        self.assertEqual(state["login"], "ЁжИк-А")
+        self.assertNotIn("loginDisplay", state["profile"])
+        other = self.issue()
+        d = client()
+        self.post(d, "login", login=other["login"], password=other["temporary"])
+        accept(d)
+        self.post(d, "setup", 409, **profile("ёжИК-А", password))
         self.assertEqual(state["profile"]["email"], fields["email"])
         self.assertEqual(state["profile"]["patronymic"], fields["patronymic"])
         self.assertEqual(state["profile"]["phone"], "+70000000000")
@@ -110,6 +160,8 @@ class Activation(Base):
             login="Другой",
             target=self.lead,
         )
+        self.post(b, "credentials", currentPassword=password, login="ЁЖик-а")
+        self.assertEqual(b.get("/api/state").json()["me"]["login"], "ЁЖик-а")
         self.post(b, "credentials", currentPassword=password, login="Другой")
         self.assertEqual(c.get("/api/state").status_code, 401)
         self.post(c, "login", 401, login="ЁЖИК-А", password=password)
@@ -127,6 +179,7 @@ class Activation(Base):
         self.post(c, "login", login="Другой", password=replacement)
         self.post(c, "reset", 403, target=self.lead)
         reset = self.post(self.a, "reset", target=invite["id"])
+        self.assertEqual(reset["login"], "Другой")
         for tab in (b, c):
             self.assertEqual(tab.get("/api/state").status_code, 401)
         self.post(c, "login", 401, login=reset["login"], password=replacement)
@@ -140,7 +193,7 @@ class Activation(Base):
         fresh = secrets.token_urlsafe(18)
         self.post(c, "setup", password=fresh, repeat=fresh)
         recovered = c.get("/api/state").json()["me"]
-        self.assertEqual(recovered, state | {"login": "другой"})
+        self.assertEqual(recovered, state | {"login": "Другой"})
         with transaction(False) as db:
             raw = "".join(db.iterdump())
         leader = self.a.get("/api/state").text

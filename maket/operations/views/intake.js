@@ -151,6 +151,7 @@ function intakeDetail(b) {
 function intakes() {
   return (
     title('Приём с фабрики') +
+    (factory() ? installBanner() : '') +
     stack(
       (factory() ? '' : btn('Новая поставка', intakeForm)) +
         list(data.batches.slice().reverse(), (b) =>

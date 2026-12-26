@@ -5,21 +5,82 @@ let installEvent,
 function installed() {
   return installedHere || standalone.matches || navigator.standalone === true;
 }
+const apple =
+  /iPhone|iPod|iPad/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const bannerPreference = 'urusov.hideInstall';
+let bannerClosed = false;
+function installHint() {
+  if (apple) return 'iPhone и iPad · Добавь через меню «Поделиться» в Safari.';
+  const device = /Android/.test(navigator.userAgent) ? 'Android · ' : '';
+  return device + (installEvent ? 'Можно установить прямо сейчас.' : 'Установка через меню браузера.');
+}
 function installControl() {
   return (
     '<div id="install-control">' +
-    (installed() ? '<b role="status">Установлено</b>' : cta(bind(installApp), 'Установить приложение')) +
+    (installed()
+      ? '<b role="status">Установлено</b>'
+      : cta(bind(installApp), 'Установить приложение') +
+        '<small role="status">' +
+        installHint() +
+        '</small>') +
     '</div>'
   );
 }
+function hideBanner(permanent) {
+  bannerClosed = true;
+  document.querySelector('#install-banner')?.remove();
+  if (permanent) {
+    try {
+      localStorage.setItem(bannerPreference, '1');
+    } catch {
+      sheet(
+        'Баннер скрыт',
+        '<p>Браузер запрещает сохранять настройки. После перезагрузки баннер может появиться снова.</p>',
+      );
+    }
+  }
+}
+function installBanner() {
+  if (installed() || bannerClosed) return '';
+  try {
+    if (localStorage.getItem(bannerPreference) === '1') return '';
+  } catch {
+    // The browser may disable storage even when the page works online.
+  }
+  return (
+    '<aside id="install-banner" aria-label="Установка УРУСОВ">' +
+    '<img src="media/touch-180.png" alt="" width="44" height="44">' +
+    '<div><b>УРУСОВ на главном экране</b><small role="status">' +
+    installHint() +
+    '</small></div>' +
+    round(
+      bind(() => hideBanner(false)),
+      'X',
+      'Скрыть до обновления страницы',
+    ) +
+    '<div class="install-actions">' +
+    cta(bind(installApp), apple ? 'Как установить' : 'Установить') +
+    action(
+      bind(() => hideBanner(true)),
+      'Больше не показывать',
+      'link',
+    ) +
+    '</div></aside>'
+  );
+}
 function showInstalled() {
+  const banner = document.querySelector('#install-banner');
+  if (banner) {
+    if (installed()) banner.remove();
+    else banner.querySelector('small').textContent = installHint();
+  }
   const node = document.querySelector('#install-control');
   if (node) node.outerHTML = installControl();
 }
 window.addEventListener('beforeinstallprompt', (event) => {
   event.preventDefault();
   installEvent = event;
-  installedHere = false;
   showInstalled();
 });
 window.addEventListener('appinstalled', () => {
@@ -29,9 +90,10 @@ window.addEventListener('appinstalled', () => {
 });
 standalone.addEventListener?.('change', showInstalled);
 async function installApp() {
-  if (installEvent) {
+  if (!apple && installEvent) {
     const prompt = installEvent;
     installEvent = null;
+    showInstalled();
     try {
       await prompt.prompt();
       return;
@@ -39,9 +101,6 @@ async function installApp() {
       /* Browser menu remains available. */
     }
   }
-  const apple =
-    /iPhone|iPod|iPad/.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   sheet(
     'Установить приложение',
     apple

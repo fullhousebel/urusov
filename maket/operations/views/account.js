@@ -49,7 +49,7 @@ function entry() {
       title('УРУСОВ') +
       card(
         op('Войти', 'login', {}, loginField('Логин') + passwordField('password', 'Пароль'), (f) => f) +
-          '<small>Вход по приглашению руководителя. Если забыл пароль, попроси новый одноразовый пароль.</small>' +
+          '<small>Первый логин и одноразовый пароль выдаёт руководитель. Если забыл пароль, обратись к нему.</small>' +
           documentLink(),
       ) +
       '</main>'
@@ -160,11 +160,11 @@ const flags = {
   cost: 'Учёт стоимости товара',
   demand: 'Динамика спроса',
 };
-function invite() {
+function createUser() {
   sheet(
-    'Пригласить',
+    'Новый пользователь',
     op(
-      'Создать приглашение',
+      'Создать пользователя',
       'invite',
       {},
       select('role', 'Роль', Object.entries(roles).slice(1)) +
@@ -269,7 +269,7 @@ function directory() {
     .map((p) => {
       const label = safe(display(p)) + ' · ' + roles[p.role];
       const detail =
-        safe(shopSummary(p)) + (p.enabled === 0 ? ' · доступ закрыт' : p.temporary ? ' · приглашён' : '');
+        safe(shopSummary(p)) + (p.enabled === 0 ? ' · доступ закрыт' : p.temporary ? ' · ожидает входа' : '');
       if (lead() && p.id !== me().id)
         return row(
           bind(() => permissions(p)),
@@ -305,9 +305,9 @@ function directory() {
     })
     .join('');
   return (
-    title('Люди') +
+    title('Пользователи') +
     stack(
-      (lead() ? btn('Пригласить', invite) : '') +
+      (lead() ? btn('Создать пользователя', createUser) : '') +
         panel(rows) +
         (lead()
           ? card(
@@ -321,7 +321,7 @@ function directory() {
                     ' · ' +
                     nameOf(j.uid) +
                     ' · ' +
-                    safe(j.action) +
+                    (j.action === 'invite' ? 'Создание пользователя' : safe(j.action)) +
                     ' · ' +
                     nameOf(j.target) +
                     '<br>' +
@@ -367,9 +367,8 @@ function profile() {
             btn('Сменить логин', () => editCredentials(true)) +
             btn('Сменить пароль', () => editCredentials(false)),
         ) +
-        card(installControl() + documentLink()) +
         (!factory()
-          ? panel(row('go:users', 'Users', 'Люди', 'Коллеги и магазины')) +
+          ? panel(row('go:users', 'Users', 'Пользователи', 'Коллеги и магазины')) +
             cta('go:hub', 'К выбору площадки') +
             (!lead() ? card(sharing('stock') + sharing('free')) : '')
           : '') +
@@ -397,7 +396,8 @@ function profile() {
         ) +
         (factory() ? cta('go:factory', 'Приём') : '') +
         logout() +
-        details('Сеансы', op('Выйти на всех устройствах', 'revoke_sessions', {})),
+        details('Сеансы', op('Выйти на всех устройствах', 'revoke_sessions', {})) +
+        card(installControl() + profileDocuments()),
     )
   );
 }

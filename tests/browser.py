@@ -60,6 +60,28 @@ def run(origin, first):
             assert page.locator("[name=password]").get_attribute("type") == "text"
             page.locator(".secret-field button").click()
             click(page, "Войти")
+            page.locator("dialog[open] [name=terms]").wait_for()
+            assert not page.locator("[name=surname],#install-banner").count()
+            assert page.locator("dialog").evaluate("d=>d.scrollWidth<=d.clientWidth")
+            page.keyboard.press("Escape")
+            assert page.locator("dialog[open]").count() == 1
+            assert page.locator("input:checked").count() == 0
+            assert page.locator("input[type=checkbox]").count() == 3
+            click(page, "Подтвердить и продолжить")
+            assert not page.locator("[name=surname]").count()
+            page.locator("dialog summary").filter(has_text="По желанию").click()
+            for item in page.locator("dialog .decision").all():
+                item.locator("summary").click()
+                assert (
+                    item.get_attribute("data-kind")
+                    in item.locator(".edition").inner_text()
+                )
+                item.locator("summary").click()
+            for kind in ("terms", "privacy", "personal"):
+                page.check(f"[name={kind}]")
+            for kind in ("cookies", "portrait", "publication"):
+                page.select_option(f"[name={kind}]", "declined")
+            click(page, "Подтвердить и продолжить")
             page.locator("[name=surname]").wait_for()
             assert page.locator("[name=Ozon]").count() == 0
             assert page.locator(".secret-field button").count() == 2
@@ -75,28 +97,20 @@ def run(origin, first):
                 phone="+70000000000",
             )
             click(page, "Активировать кабинет")
-            page.locator("dialog[open] [name=terms]").wait_for()
-            page.keyboard.press("Escape")
-            assert page.locator("dialog[open]").count() == 1
-            assert page.locator("input:checked").count() == 0
-            assert page.locator("input[type=checkbox]").count() == 3
-            for kind in ("terms", "privacy", "personal"):
-                page.check(f"[name={kind}]")
-            for kind in ("cookies", "portrait", "publication"):
-                page.select_option(f"[name={kind}]", "declined")
-            click(page, "Подтвердить и продолжить")
             page.get_by_role("heading", name="Главная").wait_for()
+            page.locator("#install-banner").wait_for()
             return permanent
 
         a = session(375 if reverse else 1280)
         permanent = new_login(a, "issued-chief", first, "chief01")
         a.locator('[data-act="go:users"]').first.click()
-        click(a, "Пригласить")
+        a.get_by_role("heading", name="Пользователи").wait_for()
+        click(a, "Создать пользователя")
         a.select_option("[name=role]", "seller")
         for m in ["Ozon", "Wildberries"]:
             a.check(f"[name=use{m}]")
         fill(a, idOzon="123456")
-        click(a, "Создать приглашение")
+        a.locator("dialog").get_by_role("button", name="Создать пользователя").click()
         temporary = a.locator("#issued-password").inner_text()
         login = a.locator("#issued-login").inner_text()
         a.evaluate(
@@ -116,10 +130,11 @@ def run(origin, first):
         b = session(1280 if reverse else 375)
         seller_pass = new_login(b, login, temporary, "Магазин1")
         click(b, "Профиль")
+        b.get_by_text("Магазин1", exact=True).wait_for()
         click(b, "Сменить логин")
         fill(b, currentPassword=seller_pass, login="Пользователь2")
         click(b, "Сохранить")
-        b.get_by_text("пользователь2", exact=True).wait_for()
+        b.get_by_text("Пользователь2", exact=True).wait_for()
         click(b, "Сменить пароль")
         assert b.locator("dialog .secret-field button").count() == 3
         new_pass = secrets.token_urlsafe(16)
@@ -137,7 +152,7 @@ def run(origin, first):
         a.locator("dialog summary").filter(has_text="сбросить пароль").click()
         click(a, "Выдать одноразовый пароль")
         reset = a.locator("#issued-password").inner_text()
-        assert a.locator("#issued-login").inner_text() == "пользователь2"
+        assert a.locator("#issued-login").inner_text() == "Пользователь2"
         click(a, "Готово")
         b.reload()
         fill(b, login="Пользователь2", password=reset)

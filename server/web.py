@@ -184,7 +184,8 @@ def process(request, op, raw, secure):
             )
             if not key:
                 return JSONResponse(
-                    {"error": "Проверь логин и пароль или срок приглашения"}, 401
+                    {"error": "Проверь логин, пароль и срок действия временных данных"},
+                    401,
                 )
             db.execute("DELETE FROM sessions WHERE digest=?", (auth.digest(token),))
             return signed(key)
@@ -193,6 +194,18 @@ def process(request, op, raw, secure):
             db.execute("DELETE FROM sessions WHERE digest=?", (auth.digest(token),))
             audit(db, w.me, now, "logout")
             return signed("")
+        if op == "agreements":
+            if write:
+                documents.record(w, args)
+                return JSONResponse({"ok": True})
+            return JSONResponse(documents.current(db, w.me, text=True))
+        docs = documents.current(db, w.me)
+        if not documents.ready(docs):
+            if not write and op == "state":
+                return JSONResponse(
+                    dict(pending=documents.current(db, w.me, text=True))
+                )
+            raise Problem("Подтверди актуальные документы", 428)
         if auth.setup_needed(w):
             if not write and op == "state":
                 return JSONResponse(
@@ -210,18 +223,6 @@ def process(request, op, raw, secure):
                 )
             require(write and op == "setup", "Сначала заверши активацию")
             return signed(auth.setup(w, args))
-        if op == "agreements":
-            if write:
-                documents.record(w, args)
-                return JSONResponse({"ok": True})
-            return JSONResponse(documents.current(db, w.me, text=True))
-        docs = documents.current(db, w.me)
-        if not documents.ready(docs):
-            if not write and op == "state":
-                return JSONResponse(
-                    dict(pending=documents.current(db, w.me, text=True))
-                )
-            raise Problem("Подтверди актуальные документы", 428)
         portrait = docs["portrait"]["status"] == "granted"
         if not write and op == "state":
             result = views.snapshot(w)

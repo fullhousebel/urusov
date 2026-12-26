@@ -146,11 +146,14 @@ async function send(path, args, node) {
     render();
     return;
   }
-  if (path === 'setup' || path === 'login') page = 'home';
+  if (path === 'setup' || path === 'login') {
+    page = 'home';
+    scrollTo(0, 0);
+  }
   if (result.temporary) return issued(result);
   if (result.repeated && ['invite', 'reset'].includes(path)) {
     await refresh();
-    throw Error('Пароль уже выдавался. Если он не сохранился, выдай новый в разделе «Люди».');
+    throw Error('Пароль уже выдавался. Если он не сохранился, выдай новый в разделе «Пользователи».');
   }
   await refresh();
 }
@@ -179,7 +182,8 @@ function render() {
   if (!data || data.setup || data.pending) {
     document.documentElement.dataset.mp = 'entry';
     if (data?.pending) {
-      app.innerHTML = '<main>' + title('УРУСОВ') + card(btn(documentTitle, gate)) + '</main>';
+      app.innerHTML =
+        '<main class="gate-cover" aria-hidden="true"><img src="media/touch-180.png" alt=""></main>';
       gate();
     } else app.innerHTML = entry();
     return;
@@ -203,6 +207,7 @@ function render() {
     chats,
   };
   app.innerHTML = shellHeader() + '<main>' + view[page]() + '</main>' + nav();
+  if (page === 'profile') el('#profile-documents').ontoggle = loadProfileDocuments;
 }
 async function run(fn, node) {
   if (busy) return;

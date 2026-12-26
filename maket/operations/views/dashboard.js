@@ -64,6 +64,7 @@ function home() {
     '</section>';
   return (
     title('Главная') +
+    installBanner() +
     (market ? photos + '<div class="work-grid">' + moneyCard + ordersCard + '</div>' : '') +
     '<div class="work-stack">' +
     panel(
@@ -86,9 +87,9 @@ function home() {
             data.transfers.filter((t) => ['pending', 'requested'].includes(t.state)).length,
         ) +
         row('go:returns', 'RotateCcw', 'Возвраты', 'Принято на склад') +
-        row('go:users', 'Users', 'Люди', lead() ? 'Магазины и разрешения' : 'Коллеги'),
+        row('go:users', 'Users', 'Пользователи', lead() ? 'Магазины и разрешения' : 'Коллеги'),
     ) +
-    card(pair('Пользователи', data.users) + pair('Всего отгружено', fmt(data.shipped) + ' шт')) +
+    card(pair('Активные кабинеты', data.users) + pair('Всего отгружено', fmt(data.shipped) + ' шт')) +
     '</div>'
   );
 }

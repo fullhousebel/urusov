@@ -119,6 +119,8 @@ def user(row):
     u = dict(row)
     for k in ("shops", "profile", "flags"):
         u[k] = json.loads(u[k])
+    # users.login remains the unique casefolded lookup key, including for old accounts.
+    u["login"] = u["profile"].pop("loginDisplay", u["login"])
     del u["password"]
     return u
 
