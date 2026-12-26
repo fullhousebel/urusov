@@ -1,0 +1,16 @@
+{
+  "name": "УРУСОВ · Склад",
+  "short_name": "URUSOV",
+  "lang": "ru",
+  "id": "/maket/operations/",
+  "start_url": "/maket/operations/",
+  "scope": "/maket/operations/",
+  "display": "standalone",
+  "background_color": "#102a29",
+  "theme_color": "#102a29",
+  "icons": [
+    {"src": "media/app-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "media/app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "media/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

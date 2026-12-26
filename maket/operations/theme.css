@@ -1,17 +1,18 @@
+/* Marketplace tints are independent of semantic status colours and the brand mark. */
 :root[data-tone][data-operations][data-mp="ozon"]{
- --canvas:linear-gradient(154deg,#223653 0%,#171f36 48%,#101927 100%);
- --paper:#171f36;--recess:#151e30;--surface:#22314c;--icons:#293a53;--tint:#2d4161;--line:#52607a81;
- --selected:#303f5c;--sub:#c0ccdf;--light:#bed6f9;--brand:#376fbd;
+ --canvas:url('media/fine-grain.svg') repeat,linear-gradient(150deg,#173e83 0%,#102752 51%,#09182f 100%);
+ --paper:#10264d;--recess:#102346;--surface:#18365d;--icons:#244678;--tint:#2a4d7f;--line:#6988ba80;
+ --selected:#2353a0;--sub:#cbd9ee;--light:#bed6f9;--brand:#376fbd;--primary:#205db4;
 }
 :root[data-tone][data-operations][data-mp="wb"]{
- --canvas:linear-gradient(154deg,#422945 0%,#2c203a 48%,#1d172b 100%);
- --paper:#2c203a;--recess:#261c32;--surface:#3b2b48;--icons:#4a3655;--tint:#563e60;--line:#79628580;
- --selected:#503e61;--sub:#ddd0e1;--light:#edcef3;--brand:#844e96;
+ --canvas:url('media/fine-grain.svg') repeat,linear-gradient(154deg,#572269 0%,#30153f 52%,#1d1029 100%);
+ --paper:#30153f;--recess:#281334;--surface:#442454;--icons:#593368;--tint:#663a76;--line:#a97bbb80;
+ --selected:#763d8f;--sub:#e1cee9;--light:#edcef3;--brand:#9850b1;--primary:#804497;
 }
 :root[data-tone][data-operations]:is([data-mp="hub"],[data-mp="entry"]){
- --canvas:linear-gradient(154deg,#34372e 0%,#292b26 48%,#1b211c 100%);
- --paper:#292b26;--recess:#242820;--surface:#353a31;--icons:#3f4a3d;--tint:#475945;--line:#68766290;
- --selected:#3e5946;--sub:#d0d7ca;--light:#d5e9d8;--brand:#698c72;
+ --canvas:linear-gradient(180deg,#071d13d9 0%,#071c12f2 54%,#081b10 100%),url('media/forest-reference.jpg') center top / cover fixed no-repeat;
+ --paper:#081b10;--recess:#10291b;--surface:#153322;--icons:#244832;--tint:#31543a;--line:#6b937080;
+ --selected:#2f6848;--sub:#bfcebf;--light:#daf3db;--brand:#479368;--primary:#28744e;
 }
 :root[data-tone][data-operations] {
  --navy:#101c2d;

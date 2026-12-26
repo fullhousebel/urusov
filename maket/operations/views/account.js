@@ -1,21 +1,56 @@
-function entry() {
-  const login = op(
-    'Войти',
-    'login',
-    {},
-    input('login', 'Логин', 'text', '', false, 'autocomplete="username"') +
-      input('password', 'Пароль', 'password', '', false, 'autocomplete="current-password"'),
-    (f) => f,
+function passwordField(key, label, newPassword = false) {
+  const id = 'secret-' + key;
+  const toggle = bind((button) => {
+    const field = button.previousElementSibling;
+    const reveal = field.type === 'password';
+    field.type = reveal ? 'text' : 'password';
+    button.setAttribute('aria-pressed', String(reveal));
+    button.setAttribute('aria-label', reveal ? 'Скрыть пароль' : 'Показать пароль');
+  });
+  return `<div class="live-field secret-field"><label for="${id}">${label}</label>
+    <div><input id="${id}" type="password" name="${key}" required autocomplete="${newPassword ? 'new-password' : 'current-password'}" ${newPassword ? 'minlength="6"' : ''} autocapitalize="none" spellcheck="false" autocorrect="off">
+    <button type="button" aria-label="Показать пароль" aria-pressed="false" aria-controls="${id}" data-act="${toggle}">${icon('Eye', 20)}</button></div></div>`;
+}
+// Public introduction. All examples below are static, fictional values, never cabinet data.
+function publicOverview() {
+  const examples = [
+    ['Boxes', 'Физический остаток', 'Видно, сколько единиц конкретного товара действительно свободно на складе.', '120 в наличии · 12 в резерве · 108 свободно'],
+    ['ScanLine', 'ФБС', 'От сборки до фактической передачи заказа в логистику. Возвраты учитываются отдельно.', 'Передано в логистику · 76 единиц'],
+    ['Truck', 'ФБО', 'Заявка на подготовку и отправку товаров на склады маркетплейсов.', 'Заявка · 4 короба / 48 единиц'],
+    ['PackageOpen', 'Приём товара', 'Приёмка с подтверждением фактического количества.', 'Принято · 120 единиц'],
+    ['HandCoins', 'Расчёты за работу', 'Выполненные складские операции, тарифы и начисления.', '120 единиц × 30 ₽ = 3 600 ₽'],
+  ];
+  sheet('Как помогает УРУСОВ',
+    '<p class="entry-demo-note">Демонстрация на условных данных. Реальные магазины недоступны без входа.</p>' +
+    examples.map(([symbol, name, desc, value]) =>
+      '<details class="entry-demo"><summary>' + icon(symbol, 21) + '<strong>' + name +
+      '</strong>' + icon('ChevronDown', 17) + '</summary><p>' + desc +
+      '</p><output>' + value + '</output></details>'
+    ).join('') +
+    '<small>Платформа ведёт работу конкретного склада. Она не заменяет личный кабинет продавца на маркетплейсе.</small>'
   );
+}
+function entry() {
   if (!data)
     return (
-      '<main>' +
-      title('УРУСОВ') +
-      card(
-        login +
-          '<small>Вход по приглашению руководителя. Если забыл пароль, попроси новый временный пароль.</small>',
-      ) +
-      '</main>'
+      '<main class="entry-public front-main">' +
+      '<div class="entry-brand"><img src="media/emblem.png" alt="" width="56" height="56"><div><h1>УРУСОВ</h1><p>Платформа управления фулфилментом</p></div></div>' +
+      '<section class="entry-hero" aria-label="О платформе">' +
+        '<figure class="entry-photo"><img src="../photo-review/warehouse.webp" width="1222" height="423" alt="Стеллажи, товары и сотрудники за сборкой на складе"><figcaption>Складской процесс · иллюстрация</figcaption></figure>' +
+        '<div class="entry-intro"><h2>Фулфилмент<br>под контролем</h2><p>Остатки, приём и отгрузки Ozon и Wildberries. Всё по вашему складу, без лишних звонков и бумаги.</p>' +
+          '<div class="entry-flow" aria-label="Приём, остатки, отгрузка">' +
+          icon('PackageOpen', 19) + '<span>Приём</span>' + icon('ChevronRight', 13) +
+          icon('Boxes', 19) + '<span>Остатки</span>' + icon('ChevronRight', 13) +
+          icon('Truck', 19) + '<span>Отгрузка</span></div></div>' +
+      '</section>' +
+      '<div class="entry-access">' +
+        '<section class="entry-form"><h2>Ваш кабинет</h2>' +
+          op('Войти', 'login', {}, input('login', 'Логин', 'text', '', false, 'autocomplete=\"username\" autocapitalize=\"none\" spellcheck=\"false\"') + passwordField('password', 'Пароль'), (f) => f) +
+          '<small>Первый логин и временный пароль выдаёт руководитель.</small></section>' +
+        '<section class="entry-help"><h2>Как помогает УРУСОВ</h2><p>Посмотрите, как устроена работа склада, без входа в кабинет.</p>' +
+          action(bind(publicOverview), icon('Play', 18) + 'Посмотреть демо' + arrow, 'entry-overview') +
+        '</section>' +
+      '</div></main>'
     );
   const p = me().profile,
     shops = Object.keys(me().shops);
@@ -58,24 +93,19 @@ function entry() {
 function logout() {
   return btn('Выйти из аккаунта', () => sheet('Завершить сеанс?', op('Выйти', 'logout', {})));
 }
+function marketplaceMark(m) {
+  const file = m === 'Ozon' ? 'ozon-mark.png' : 'wb-mark.png';
+  return '<img class="market-mark" src="media/' + file + '" alt="' + safe(m) + '" width="48" height="48">';
+}
 function shellHeader() {
-  const mark = '<span class="elbrus-strip"><img src="media/header-reference.webp" alt="УРУСОВ"></span>';
+  const mark = '<span class="brand-lockup"><img src="media/emblem.png" alt="" width="46" height="46"><span class="brand-wordmark">УРУСОВ</span><span class="brand-mountains" aria-hidden="true"></span></span>';
   const top =
     '<div class="brand-bar">' +
     action('go:hub', mark, 'elbrus-link') +
     round('go:profile', 'UserRound', 'Профиль', 'account-shortcut') +
     '</div>';
-  const mpControl = market
-    ? action(
-        'go:hub',
-        '<span class="market m' +
-          markets.indexOf(market) +
-          '">' +
-          market +
-          '</span>' +
-          icon('ChevronDown', 14),
-        'context-button market-context',
-      )
+  const mpControl = market && page !== 'hub'
+    ? action('go:hub', marketplaceMark(market) + icon('ChevronDown', 14), 'context-button market-context')
     : '';
   const store = lead()
     ? scope
@@ -88,7 +118,7 @@ function shellHeader() {
     '<div class="work-context">' +
     action('go:' + (factory() ? 'factory' : 'home'), 'Склад УРУСОВ', 'context-button') +
     mpControl +
-    action(lead() ? bind(pickShop) : 'go:profile', store + icon('ChevronDown', 13), 'context-store') +
+    (page === 'hub' ? '' : action(lead() ? bind(pickShop) : 'go:profile', store + icon('ChevronDown', 13), 'context-store')) +
     '</div></header>'
   );
 }
@@ -106,19 +136,27 @@ function pickShop() {
   );
 }
 function hub() {
+  const available = choices();
   return (
     title('Выбор площадки') +
-    stack(
-      choices()
-        .map((m) =>
-          btn(m + (me().shops[m] ? ' · ' + safe(me().shops[m]) : ''), async () => {
-            market = m;
-            scope = '';
-            await refresh('home');
-          }),
-        )
-        .join('') + cta('go:home', 'На главную'),
-    )
+    '<p class="hub-intro">Операции по выбранному маркетплейсу. Физический остаток склада общий.</p>' +
+    '<div class="market-tiles">' +
+    available.map((m) =>
+      action(bind(async () => {
+        market = m;
+        scope = '';
+        await refresh('home');
+      }),
+        marketplaceMark(m) +
+        '<span class="market-tile-copy"><strong>' +
+          (lead() ? 'Кабинеты площадки' : safe(me().shops[m] || 'Мой кабинет')) +
+        '</strong><small>' + (m === market ? 'Текущая площадка' : 'Открыть кабинет') +
+        '</small></span>' + arrow,
+        'market-tile ' + (m === 'Ozon' ? 'market-ozon' : 'market-wb'),
+      )
+    ).join('') +
+    '</div>' +
+    '<div class="hub-foot">' + row('go:users', 'Users', 'Пользователи', 'Коллеги и магазины') + '</div>'
   );
 }
 const flags = {

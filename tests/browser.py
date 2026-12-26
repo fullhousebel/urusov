@@ -15,12 +15,37 @@ from server.accounts import bootstrap
 from server.core import init, transaction
 
 
+def public_entry(browser, origin):
+    """Cover compact phones, wide phones, tablet and desktop without signing in."""
+    for width, height in ((320, 568), (375, 667), (393, 852), (430, 932), (768, 1024), (1280, 800)):
+        page = browser.new_page(viewport={"width": width, "height": height})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(origin)
+        page.locator(".entry-public").wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        assert page.get_by_role("button", name="Войти", exact=True).count() == 1
+        assert page.locator(".entry-photo img").evaluate("i=>i.decode().then(()=>i.naturalWidth>0)")
+        assert page.locator("[name=login]").is_visible()
+        page.get_by_role("button", name="Посмотреть демо").click()
+        assert page.locator("dialog[open] .entry-demo").count() == 5
+        page.locator("dialog .entry-demo summary").first.click()
+        assert page.locator("dialog .entry-demo output").first.is_visible()
+        assert page.locator("dialog").evaluate("d=>d.scrollWidth<=d.clientWidth")
+        page.get_by_role("button", name="Закрыть", exact=True).click()
+        assert not page.locator("dialog[open]").count()
+        assert not errors, errors
+        page.close()
+        print(f"Public entry {width}x{height} OK", flush=True)
+
+
 def run(origin, first):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
             args=["--no-sandbox"],
         )
+        public_entry(browser, origin)
         errors = []
 
         def session(width):
@@ -47,6 +72,10 @@ def run(origin, first):
 
         def login(page, login, pwd):
             fill(page, login=login, password=pwd)
+            page.locator(".secret-field button").click()
+            assert page.locator("[name=password]").get_attribute("type") == "text"
+            page.locator(".secret-field button").click()
+            assert page.locator("[name=password]").get_attribute("type") == "password"
             click(page, "Войти")
             page.locator("[name=surname]").wait_for()
             fill(
@@ -61,8 +90,28 @@ def run(origin, first):
             click(page, "Сохранить и войти")
             page.get_by_role("heading", name="Главная").wait_for()
 
+        def check_marketplace_picker(page):
+            page.locator(".market-context").click()
+            page.get_by_role("heading", name="Выбор площадки").wait_for()
+            assert page.locator(".market-tiles .market-tile").count() == 2
+            assert page.locator(".market-tiles .market-mark").count() == 2
+            assert page.locator(".market-context").count() == 0
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            for market, theme in (("Wildberries", "wb"), ("Ozon", "ozon")):
+                page.locator(".market-tile").filter(has=page.get_by_alt_text(market, exact=True)).click()
+                page.get_by_role("heading", name="Главная").wait_for()
+                assert page.locator("html").get_attribute("data-mp") == theme
+                assert page.locator(".market-context img").get_attribute("alt") == market
+                assert page.locator("nav").evaluate("n=>getComputedStyle(n).position==='fixed'")
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                if theme == "wb":
+                    page.locator(".market-context").click()
+                    page.get_by_role("heading", name="Выбор площадки").wait_for()
+            print("Marketplace picker and fixed navigation OK", flush=True)
+
         a = session(1280)
         login(a, "chief", first)
+        check_marketplace_picker(a)
         a.locator('[data-act="go:users"]').first.click()
         click(a, "Пригласить")
         fill(a, login="user")
@@ -74,6 +123,7 @@ def run(origin, first):
         click(a, "Готово")
         b = session(375)
         login(b, "user", temporary)
+        check_marketplace_picker(b)
         click(b, "Приём")
         click(b, "Новая поставка")
         fill(b, model="Модель", sku="арт", pieces=60, boxes=5)

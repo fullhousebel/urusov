@@ -78,3 +78,32 @@ form .cta {
   width: 20px;
   height: 20px;
 }
+
+.secret-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.secret-field > div {
+  position: relative;
+}
+.secret-field input {
+  width: 100%;
+  padding-right: 50px;
+}
+.secret-field button {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  color: var(--highlight);
+}
+.secret-field button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  width: 22px;
+  height: 2px;
+  background: currentColor;
+  transform: rotate(45deg);
+}

@@ -49,6 +49,15 @@ ASSETS = {
         "maket/operations/" + p
         for p in (
             "media/emblem.png",
+            "media/app-192.png",
+            "media/app-512.png",
+            "media/maskable-512.png",
+            "media/touch-180.png",
+            "media/forest-reference.jpg",
+            "media/fine-grain.svg",
+            "media/ozon-mark.png",
+            "media/wb-mark.png",
+            "manifest.webmanifest",
             "media/header-reference.webp",
             "index.html",
             "theme.css",
