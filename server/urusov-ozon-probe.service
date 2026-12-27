@@ -1,0 +1,21 @@
+[Unit]
+Description=URUSOV isolated Ozon FBS read-only check
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+WorkingDirectory=/opt/urusov-probe/code
+LoadCredentialEncrypted=probe:/etc/urusov-probe/probe.cred
+ExecStart=/opt/urusov-probe/venv/bin/python -B -m server.ozon_probe
+UnsetEnvironment=URUSOV_DB PYTHONPATH SSLKEYLOGFILE
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+InaccessiblePaths=-/var/lib/urusov -/etc/urusov -/opt/urusov/current
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LimitCORE=0
+TimeoutStartSec=6min

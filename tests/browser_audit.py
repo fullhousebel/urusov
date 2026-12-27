@@ -6,9 +6,12 @@ import time
 from playwright.sync_api import sync_playwright
 
 from server import accounts, core, documents
+from server.acceptance import Fact, import_fbs
 from tests.browser import main
 from tests.legal_fixture import choice
 from tests.navigation import choose_market
+from tests.sync_fixture import setup
+from tests.test_live import Stock
 
 SIZES = (
     (320, 568),
@@ -89,6 +92,24 @@ def sweep(page, label, *, modal=False, last=None):
 
 def audit(origin, _first):
     tokens = sessions()
+    fixture = Stock()
+    with core.transaction(False) as db:
+        fixture.lead = db.execute("SELECT id FROM users WHERE role='lead'").fetchone()[
+            0
+        ]
+    fixture.a = fixture.member(markets=["Ozon"])
+    with core.transaction() as db:
+        db.execute(
+            "UPDATE users SET shops=? WHERE id=?",
+            (core.dump({"Ozon": "Магазин"}), fixture.a),
+        )
+    fixture.receive(4)
+    account = setup(
+        dict(shop=fixture.a, market="Ozon", lines=fixture.view()["positions"][0:1])
+    )
+    assert (
+        import_fbs(account, Fact("100-20-1", int(time.time()), (("1", 6),))) == "review"
+    )
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
             executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium")
@@ -173,7 +194,13 @@ def audit(origin, _first):
             {"2027-01-02": 5, "2027-01-01": 2, "2026-12-28": 4, "2026-12-27": 8},
         ]
         page.locator(".main-photo").click()
-        page.locator("dialog summary").click()
+        page.locator("dialog summary").filter(has_text="По дням").click()
+        page.locator("dialog summary").filter(has_text="Требуют сверки").click()
+        assert "6 пар" in page.locator("dialog").inner_text()
+        assert "Сверить остаток" in page.locator("dialog").inner_text()
+        assert "Проверить тариф" in page.locator("dialog").inner_text()
+        assert page.evaluate("""() => data.statements.some(r => r.fbs===6 && !r.billed &&
+            billText(r).includes('стоимость уточняется'))""")
         sweep(page, "FBS report", modal=True, last='dialog [data-act="go:orders"]')
         click("Закрыть")
         # Exercise the real card and dialog with long, synthetic display strings.

@@ -12,7 +12,14 @@ from urllib.parse import urlencode
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from . import market_facts as facts
-from .acceptance import assigned, import_fbs, link_supplies, record_fact, review
+from .acceptance import (
+    assigned,
+    import_fbs,
+    link_supplies,
+    record_fact,
+    retry_fbs,
+    review,
+)
 from .accounts import Market
 from .core import Id, Problem, Text, check, require, transaction
 from .shop_names import _read, seller_id
@@ -144,10 +151,8 @@ class Reader:
         return self._request("supplies-api.wildberries.ru", path)
 
 
-def verify_account(api):
+def verify_reader(api):
     account = api.account
-    with transaction(False) as db:
-        assigned(db, account)
     token = account.token.get_secret_value()
     check(token.isascii() and token.isprintable() and token.strip())
     require(seller_id(account.market, account.seller) == account.seller)
@@ -165,6 +170,13 @@ def verify_account(api):
             _read(account.market, account.seller, token)["sid"].lower()
             == account.seller
         )
+
+
+def verify_account(api):
+    account = api.account
+    with transaction(False) as db:
+        assigned(db, account)
+    verify_reader(api)
     check(
         len({(p.sku, p.model, p.size) for p in account.products.values()})
         == len(account.products)
@@ -184,7 +196,7 @@ INVALID = (
 )
 
 
-def discover_fbs(api, existing):
+def discover_fbs(api, existing, attempted, unresolved):
     counts = Counter()
     ozon = api.account.market == "Ozon"
     if ozon:
@@ -202,9 +214,11 @@ def discover_fbs(api, existing):
             if not known.get("discovered") or known.get("cancelSeen"):
                 continue
             if status != "cancelled":
-                counts["duplicate"] += 1
+                if ref not in unresolved:
+                    counts["duplicate"] += 1
                 continue
         try:
+            attempted.add(ref)
             fact = facts.ozon_fbs(api, ref) if ozon else facts.wb_fbs(api, ref, status)
             if ozon and fact is not None:
                 check(fact.cancelled == (status == "cancelled"))
@@ -274,6 +288,16 @@ def sync(account):
             and not j.get("parentJob")
         ]
         existing = {j["ref"]: j for j in local if j["mode"] == "fbs"}
+        unresolved = {
+            r["reference"]: r["id"]
+            for r in w.of("receipt").values()
+            if r.get("issues")
+            and r["shop"] == w.me
+            and r["mode"] == "fbs"
+            and r["market"] == account.market
+            and r["seller"] == account.seller
+            and r["warehouse"] == account.warehouse
+        }
         reserved = {
             j.get("externalRef", j["ref"])
             for j in local
@@ -303,8 +327,9 @@ def sync(account):
             )
         ]
     counts = Counter()
+    attempted = set()
     try:
-        counts.update(discover_fbs(api, existing))
+        counts.update(discover_fbs(api, existing, attempted, unresolved))
     except INVALID:
         counts["review"] += 1
     if pending:
@@ -313,6 +338,8 @@ def sync(account):
         except INVALID:
             counts["review"] += 1
     for key, mode, ref in jobs:
+        if mode == "fbs":
+            attempted.add(ref)
         try:
             if account.market == "Ozon":
                 fact = (facts.ozon_fbs if mode == "fbs" else facts.ozon_fbo)(api, ref)
@@ -331,6 +358,9 @@ def sync(account):
             review(account, key)
             result = "review"
         counts[result] += 1
+    for ref, key in unresolved.items():
+        if ref not in attempted:
+            counts[retry_fbs(account, key)] += 1
     return counts
 
 

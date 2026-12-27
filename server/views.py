@@ -223,7 +223,11 @@ def demand(w, start, end, market):
 def picking(jobs):
     rows = defaultdict(list)
     for j in jobs:
-        if j["mode"] == "fbs" and j["state"] in ("ordered", "packing"):
+        if (
+            j["mode"] == "fbs"
+            and not j.get("received")
+            and j["state"] in ("ordered", "packing")
+        ):
             for line in j["lines"]:
                 rows[j["market"], line["sku"], line["model"], line["size"]].append(
                     dict(ref=j["ref"], shop=j["shop"], qty=line["qty"], lot=line["lot"])
@@ -270,6 +274,43 @@ def snapshot(w):
             if visible["state"] in ("packing", "ready"):
                 visible["state"] = "confirmed"
             jobs.append(visible)
+    # A stock movement replaces this projection in the same commit. Never count both.
+    unposted, reviews = [], []
+    for r in w.of("receipt").values():
+        if r["mode"] != "fbs" or not r.get("issues"):
+            continue
+        if not w.lead and (r["shop"] != w.me or r["market"] not in w.u["shops"]):
+            continue
+        qty = sum(n for _, n in r["quantities"])
+        if w.lead:
+            reviews.append(
+                dict(
+                    shop=r["shop"],
+                    market=r["market"],
+                    ref=r["reference"],
+                    qty=qty,
+                    sent=r["accepted"],
+                    issues=r["issues"],
+                    cancelled=bool(r.get("cancelSeen")),
+                )
+            )
+        if not r["posted"]:
+            unposted.append(
+                dict(
+                    id=r["id"],
+                    shop=r["shop"],
+                    market=r["market"],
+                    ref=r["reference"],
+                    mode="fbs",
+                    state="sent",
+                    source="api",
+                    sent=r["accepted"],
+                    boxes=0,
+                    lines=r.get("items", [dict(qty=qty)]),
+                    invoice=r.get("invoice"),
+                )
+            )
+    shipments = jobs + unposted
     payments = [p for p in w.of("payment").values() if w.lead or p["shop"] == w.me]
     rooms = [r for r in w.of("room").values() if room_allowed(w, r)]
     channels = set(MARKETS if w.lead else w.u["shops"]) | {r["id"] for r in rooms}
@@ -278,8 +319,9 @@ def snapshot(w):
         positions=list(positions(w)),
         transfers=list(transfers(w)),
         jobs=jobs,
+        unpostedFbs=unposted,
         payments=payments,
-        statements=statements(w, jobs, payments),
+        statements=statements(w, shipments, payments),
         owners=list(owner_report(w)),
         returns=[
             r
@@ -308,8 +350,12 @@ def snapshot(w):
             users=sum(
                 1 for p in w.people.values() if p["enabled"] and not p["temporary"]
             ),
+            fbsReviews=reviews,
             shipped=sum(
-                line["qty"] for j in jobs if j["state"] == "sent" for line in j["lines"]
+                line["qty"]
+                for j in shipments
+                if j["state"] == "sent"
+                for line in j["lines"]
             ),
             picking=picking(jobs),
             journal=[

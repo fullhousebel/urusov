@@ -213,7 +213,8 @@ def statements(w, jobs, payments):
         if j["state"] != "sent":
             continue
         m = grouped[j["shop"], j["market"]][month(j["sent"])]
-        m["billed"] += j["invoice"]["total"]
+        if j["invoice"] is not None:
+            m["billed"] += j["invoice"]["total"]
         m[j["mode"]] += sum(l["qty"] for l in j["lines"])
         m["boxes"] += j["boxes"]
         m["shipments"].append(j["id"])

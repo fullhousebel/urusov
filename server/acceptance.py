@@ -3,7 +3,7 @@
 from collections import Counter
 from dataclasses import dataclass
 
-from .core import Work, check, conflict, require, transaction
+from .core import Problem, Work, check, conflict, dump, require, transaction
 from .finance import invoice
 from .stock import balance, item, verify_lots
 
@@ -80,6 +80,9 @@ def review(account, key):
 
 def record_fact(account, key, mode, ref, fact):
     """Fetches happen outside the lock. Re-check the binding and active stock under it."""
+    if mode == "fbs":
+        require(fact.reference == ref)
+        return import_fbs(account, fact, expected=key)
     with transaction() as db:
         w = assigned(db, account)
         return post(w, account, key, mode, ref, fact)
@@ -136,14 +139,11 @@ def post(w, account, key, mode, ref, fact):
             result = "cancelled"
         else:
             check(job["at"] <= fact.accepted <= w.now)
+            # New FBS receipts are handled only by import_fbs.
             check(
-                (mode == "fbo") == bool(fact.boxes)
-                and len(set(fact.boxes)) == len(fact.boxes)
+                mode == "fbo" and fact.boxes and len(set(fact.boxes)) == len(fact.boxes)
             )
             lines, rest = _partition(job, fact.quantities, account.products)
-            # Ozon FBS lists the contents of the posting, not a per-SKU
-            # partial act. A mismatch is not sufficient evidence of a split.
-            check(not rest or mode == "fbo")
             result = "accepted"
             if rest:
                 # Preserve the reservation of the unresolved part. The accepted
@@ -187,17 +187,30 @@ def post(w, account, key, mode, ref, fact):
     return result
 
 
-def inventory_lines(w, account, fact):
-    """Use only the holder's unique lot. Never borrow another marketplace's reserve."""
-    lines = []
-    for sku, qty in fact.quantities:
-        product = account.products[sku].model_dump()
+def _stock_lines(w, receipt, job):
+    """Plan a complete movement before consuming any listing or physical stock."""
+    lines, listings = [], []
+    if job:
+        # Keep the existing reservation on any mismatch. Never use another lot.
+        expected = {(l["sku"], l["model"], l["size"]): l for l in job["lines"]}
+        conflict(len(expected) == len(job["lines"]) == len(receipt["items"]))
+        for product in receipt["items"]:
+            line = expected.get((product["sku"], product["model"], product["size"]))
+            conflict(line and line["qty"] == product["qty"] and not line["returned"])
+            position = w.get("position", line["position"])
+            conflict(position["physical"] >= line["qty"])
+            balance(w, position)
+            lines.append(line)
+        return lines, listings
+
+    for product in receipt["items"]:
+        qty = product["qty"]
         matches = [
             p
             for p in w.of("position").values()
             if p["holder"] == w.me
-            and p["at"] <= fact.accepted
-            and item(p) == product
+            and p["at"] <= receipt["accepted"]
+            and item(p) == item(product)
             and p["physical"] > 0
         ]
         conflict(len(matches) == 1)
@@ -206,7 +219,7 @@ def inventory_lines(w, account, fact):
             (
                 a
                 for a in w.of("allocation").values()
-                if a["position"] == p["id"] and a["market"] == account.market
+                if a["position"] == p["id"] and a["market"] == receipt["market"]
             ),
             None,
         )
@@ -214,24 +227,181 @@ def inventory_lines(w, account, fact):
             qty <= balance(w, p)["free"] + (allocation["listed"] if allocation else 0)
         )
         if allocation:
-            allocation["listed"] -= min(qty, allocation["listed"])
-            allocation.pop("reported", None)
-            allocation.pop("status", None)
+            listings.append((allocation, min(qty, allocation["listed"])))
         lines.append(
             dict(
                 position=p["id"],
                 lot=p["lot"],
                 owner=p["owner"],
-                qty=qty,
                 fromHeld=0,
                 returned=0,
                 **product,
             )
         )
-    return lines
+    return lines, listings
 
 
-def import_fbs(account, fact):
+def _settle_fbs(w, account, r):
+    """The receipt owns the quantity. Billing and inventory can finish independently."""
+    if "items" not in r:
+        if any(sku not in account.products for sku, _ in r["quantities"]):
+            r["issues"] = ["product"]
+            return
+        r["items"] = [
+            dict(**account.products[sku].model_dump(), qty=qty)
+            for sku, qty in r["quantities"]
+        ]
+    issues = []
+    job = w.get("job", r["job"]) if r["job"] else None
+    if not r["posted"]:
+        try:
+            lines, listings = _stock_lines(w, r, job)
+            # Even a pre-existing lot imbalance must not erase the API evidence.
+            verify_lots(w)
+        except Problem as error:
+            if error.status != 409:
+                raise
+            issues.append("stock")
+        else:
+            if not job:
+                key = w.new(
+                    "job",
+                    shop=w.me,
+                    market=r["market"],
+                    mode="fbs",
+                    ref=r["reference"],
+                    history=[],
+                    destination=None,
+                    discovered=True,
+                )
+                job = w.get("job", key)
+                job["at"] = r["accepted"]
+                r["job"] = key
+            for allocation, used in listings:
+                allocation["listed"] -= used
+                allocation.pop("reported", None)
+                allocation.pop("status", None)
+            for line in lines:
+                w.get("position", line["position"])["physical"] -= line["qty"]
+            r["posted"] = job["id"]
+            job.pop("review", None)
+            job.pop("received", None)
+            job.update(
+                state="sent",
+                lines=lines,
+                sent=r["accepted"],
+                source="api",
+                boxes=0,
+                box=None,
+                cancellation=False,
+                invoice=r.pop("invoice", None),
+            )
+            if r.get("cancelSeen"):
+                job["cancelSeen"] = r["cancelSeen"]
+            job["history"].append(
+                dict(step="accepted", by="api", at=w.now, state="sent")
+            )
+            verify_lots(w)
+
+    # Move a previously fixed invoice to the posted job, never calculate it twice.
+    target = job if r["posted"] else r
+    if target.get("invoice") is None:
+        bill = dict(shop=w.me, market=r["market"], lines=r["items"])
+        try:
+            target["invoice"] = invoice(w, bill, 0, None, r["accepted"])
+        except Problem as error:
+            if error.status != 409:
+                raise
+            issues.append("tariff")
+    r["issues"] = issues
+
+
+def validate_units(fact):
+    check(
+        fact.reference
+        and not fact.boxes
+        and fact.quantities
+        and all(
+            isinstance(s, str) and s and type(q) is int and 0 < q <= 999999
+            for s, q in fact.quantities
+        )
+        and len({s for s, _ in fact.quantities}) == len(fact.quantities)
+    )
+
+
+def _accepted_fbs(w, account, fact, job, previous):
+    validate_units(fact)
+    check(type(fact.accepted) is int and 0 < fact.accepted <= w.now)
+    quantities = sorted([s, q] for s, q in fact.quantities)
+    if previous:
+        conflict(
+            previous["shop"] == w.me
+            and previous["warehouse"] == account.warehouse
+            and previous["accepted"] == fact.accepted
+            and previous["quantities"] == quantities
+            and previous["job"] == (job["id"] if job else None)
+        )
+        r = previous
+    else:
+        if job:
+            conflict(
+                job["state"] not in ("sent", "cancelled") and job["at"] <= fact.accepted
+            )
+            job["received"] = True
+        key = w.new(
+            "receipt",
+            shop=w.me,
+            seller=account.seller,
+            warehouse=account.warehouse,
+            market=account.market,
+            mode="fbs",
+            reference=fact.reference,
+            accepted=fact.accepted,
+            quantities=quantities,
+            boxes=[],
+            job=job["id"] if job else None,
+            posted=None,
+        )
+        r = w.get("receipt", key)
+    late = fact.cancelled and not r.get("cancelSeen")
+    if late:
+        r["cancelSeen"] = w.now
+        if r["posted"]:
+            job["cancelSeen"] = w.now
+            job["history"].append(
+                dict(step="late_cancel", by="api", at=w.now, state="sent")
+            )
+    if not previous or r["issues"]:
+        _settle_fbs(w, account, r)
+    if dump(r) == w.original.get(r["id"]):
+        return "review" if r["issues"] else "duplicate"
+    w.save("market_sync", r["id"], None, None)
+    if r["issues"]:
+        return "review"
+    return "late_cancel" if late and previous else "accepted"
+
+
+def retry_fbs(account, key):
+    """Retry from stored evidence, even outside the marketplace listing window."""
+    with transaction() as db:
+        w = assigned(db, account)
+        r = w.get("receipt", key)
+        require(
+            r["mode"] == "fbs"
+            and r["shop"] == w.me
+            and r["seller"] == account.seller
+            and r["warehouse"] == account.warehouse
+            and r["market"] == account.market
+        )
+        if not r["issues"]:
+            return "duplicate"
+        _settle_fbs(w, account, r)
+        if dump(r) != w.original[r["id"]]:
+            w.save("market_reconcile", key, None, None)
+        return "review" if r["issues"] else "accepted"
+
+
+def import_fbs(account, fact, expected=None):
     """First sight may be after midnight, after cancellation or on a concurrent run."""
     with transaction() as db:
         w = assigned(db, account)
@@ -243,35 +413,36 @@ def import_fbs(account, fact):
             return all(r[k] == v for k, v in identity.items())
 
         jobs = [j for j in w.of("job").values() if same(j)]
-        if jobs:
-            conflict(len(jobs) == 1)
-            job = jobs[0]
-            if job["state"] == "cancelled":
-                conflict(fact.cancelled and fact.accepted is None)
-                return "duplicate"
+        conflict(len(jobs) <= 1)
+        job = jobs[0] if jobs else None
+        if expected is not None:
+            require(job and job["id"] == expected)
+        receipts = [
+            r
+            for r in w.of("receipt").values()
+            if r["market"] == account.market
+            and r["seller"] == account.seller
+            and r["mode"] == "fbs"
+            and r["reference"] == fact.reference
+        ]
+        conflict(len(receipts) <= 1)
+        previous = receipts[0] if receipts else None
+        if previous and "issues" not in previous:
+            # Previously posted receipts and early cancellations keep their old format.
+            conflict(job and job["id"] == previous["job"])
             return post(w, account, job["id"], "fbs", fact.reference, fact)
         if any(same(r) for r in w.of("market_cancel").values()):
             conflict(fact.cancelled and fact.accepted is None)
             return "duplicate"
-        if fact.accepted is None:
-            check(fact.cancelled and not fact.quantities)
-            key = w.new("market_cancel", **identity)
-            w.save("market_cancel", key, None, None)
-            return "cancelled"
-        check(0 < fact.accepted <= w.now and fact.quantities)
-        lines = inventory_lines(w, account, fact)
-        key = w.new(
-            "job",
-            **identity,
-            state="ordered",
-            lines=lines,
-            history=[],
-            cancellation=False,
-            destination=None,
-            discovered=True,
-        )
-        w.get("job", key)["at"] = fact.accepted
-        return post(w, account, key, "fbs", fact.reference, fact)
+        if fact.accepted is not None:
+            return _accepted_fbs(w, account, fact, job, previous)
+        check(fact.cancelled and not fact.quantities and not fact.boxes)
+        conflict(not previous)
+        if job:
+            return post(w, account, job["id"], "fbs", fact.reference, fact)
+        key = w.new("market_cancel", **identity)
+        w.save("market_cancel", key, None, None)
+        return "cancelled"
 
 
 def matches(account, job, fact):

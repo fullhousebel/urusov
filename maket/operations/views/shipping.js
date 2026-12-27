@@ -19,7 +19,14 @@ function newJob(mode, id) {
       'shipment',
       { market, mode, shop: id },
       (fbo
-        ? input('destination', 'Склад назначения', 'text', '', false, 'placeholder="Точное название на площадке"')
+        ? input(
+            'destination',
+            'Склад назначения',
+            'text',
+            '',
+            false,
+            'placeholder="Точное название на площадке"',
+          )
         : input('ref', market === 'Ozon' ? 'Номер отправления Ozon' : 'ID задания WB')) +
         rows
           .map((p) =>
@@ -46,6 +53,7 @@ function newJob(mode, id) {
 }
 function jobCard(j) {
   const fbo = j.mode === 'fbo';
+  if (j.received) return card(pair(safe(j.ref), 'Передано · сверка остатка') + shop(j.shop));
   const status = fbo
     ? stages[j.state]
     : { sent: 'Отгружен', cancelled: 'Отменён' }[j.state] || 'Ожидает сдачи';
@@ -55,12 +63,15 @@ function jobCard(j) {
   if (j.state === 'sent') {
     controls =
       pair(j.source === 'api' ? 'Принято площадкой' : 'Сдано', dateTime(j.sent)) +
-      pair('Услуги', rub(j.invoice.total)) +
-      pair(fbo ? 'Оплата сразу' : 'Рекомендуемая оплата', j.invoice.due);
+      (j.invoice
+        ? pair('Услуги', rub(j.invoice.total)) +
+          pair(fbo ? 'Оплата сразу' : 'Рекомендуемая оплата', j.invoice.due)
+        : pair('Услуги', 'Стоимость уточняется'));
     if (!fbo)
-      controls += j.lateCancel || j.cancelSeen
-        ? '<small>Отмена после сдачи. Услуги сохранены.</small>'
-        : details('Отмена после сдачи', progress('cancel', 'Отметить отмену без сторно'));
+      controls +=
+        j.lateCancel || j.cancelSeen
+          ? '<small>Отмена после сдачи. Услуги сохранены.</small>'
+          : details('Отмена после сдачи', progress('cancel', 'Отметить отмену без сторно'));
   } else if (j.state !== 'cancelled') {
     if (j.cancellation)
       controls =

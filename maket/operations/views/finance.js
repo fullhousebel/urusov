@@ -133,17 +133,19 @@ function billText(r) {
     who(r.shop).shops[r.market] + ' · ' + r.market + ' · ' + r.month,
     'Входящий остаток ' + rub(r.opening),
     'ФБС ' + r.fbs + ' шт · ФБО ' + r.fbo + ' шт · коробов ' + r.boxes,
-    ...data.jobs
+    ...shipmentsWithFacts()
       .filter((j) => r.shipments.includes(j.id))
       .map((j) =>
-        [
-          dateTime(j.sent) + ' · ' + j.ref + ' · ' + (j.mode === 'fbs' ? 'ФБС' : 'ФБО'),
-          ...j.lines.map((l, i) => [l.model, l.sku, l.size, fee(j.invoice.services[i])].join(' ')),
-          j.boxes ? 'Короба ' + (j.box || '') + ' ' + fee(j.invoice.delivery) : '',
-          'Начислено ' + rub(j.invoice.total) + ' · оплата ' + j.invoice.due,
-        ]
-          .filter(Boolean)
-          .join('\n'),
+        !j.invoice
+          ? dateTime(j.sent) + ' · ФБС · ' + pairs(sum(j.lines, (l) => l.qty)) + ' · стоимость уточняется'
+          : [
+              dateTime(j.sent) + ' · ' + j.ref + ' · ' + (j.mode === 'fbs' ? 'ФБС' : 'ФБО'),
+              ...j.lines.map((l, i) => [l.model, l.sku, l.size, fee(j.invoice.services[i])].join(' ')),
+              j.boxes ? 'Короба ' + (j.box || '') + ' ' + fee(j.invoice.delivery) : '',
+              'Начислено ' + rub(j.invoice.total) + ' · оплата ' + j.invoice.due,
+            ]
+              .filter(Boolean)
+              .join('\n'),
       ),
     ...data.payments
       .filter((p) => r.payments.includes(p.id))

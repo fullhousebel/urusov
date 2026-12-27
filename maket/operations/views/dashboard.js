@@ -41,10 +41,37 @@ function fbsSummary(jobs, today) {
   }
   return { today: days[today] || 0, week, month, days };
 }
-const selectedFbs = () => fbsSummary(data.jobs.filter(selected), data.today);
+const shipmentsWithFacts = () => [...data.jobs, ...data.unpostedFbs];
+const selectedFbs = () => fbsSummary(shipmentsWithFacts().filter(selected), data.today);
+function reviewFbs() {
+  if (!lead()) return '';
+  const rows = data.fbsReviews.filter(selected);
+  if (!rows.length) return '';
+  const reason = {
+    stock: 'Сверить остаток и резерв. Списания пока нет.',
+    product: 'Сверить артикул. Списание и расчёт отложены.',
+    tariff: 'Проверить тариф и скидку на дату сдачи. Начисления пока нет.',
+  };
+  return details(
+    'Требуют сверки · ' + rows.length,
+    list(rows, (r) =>
+      card(
+        pair(shop(r.shop), pairs(r.qty)) +
+          '<small>' +
+          safe(r.ref) +
+          ' · ' +
+          dateTime(r.sent) +
+          '</small>' +
+          r.issues.map((code) => '<small>' + reason[code] + '</small>').join('') +
+          (r.cancelled ? '<small>Отмена после сдачи</small>' : ''),
+      ),
+    ),
+  );
+}
 function pairs(qty) {
   const end = qty % 10;
-  const unit = qty % 100 >= 11 && qty % 100 <= 14 ? 'пар' : end === 1 ? 'пара' : end >= 2 && end <= 4 ? 'пары' : 'пар';
+  const unit =
+    qty % 100 >= 11 && qty % 100 <= 14 ? 'пар' : end === 1 ? 'пара' : end >= 2 && end <= 4 ? 'пары' : 'пар';
   return fmt(qty) + ' ' + unit;
 }
 async function fbsDetails() {
@@ -55,7 +82,10 @@ async function fbsDetails() {
   const count = (label, qty) => pair(label, pairs(qty));
   sheet(
     'Отгружено ФБС',
-    '<small>' + safe(market) + (scope ? ' · ' + shop(scope) : '') + '</small>' +
+    '<small>' +
+      safe(market) +
+      (scope ? ' · ' + shop(scope) : '') +
+      '</small>' +
       card(
         count('Сегодня', report.today) +
           count('С понедельника', report.week) +
@@ -73,6 +103,7 @@ async function fbsDetails() {
       (market === 'Wildberries'
         ? '<small>WB не передаёт точное время приёмки каждой пары. Отгрузки без подтверждённой даты в итог не входят.</small>'
         : '') +
+      reviewFbs() +
       (lead() ? cta('go:orders', 'Заказы ФБС') : ''),
   );
 }
@@ -128,8 +159,7 @@ function home() {
       ? details(
           'Весь склад · все магазины',
           card(
-            pair('Активные кабинеты', data.users) +
-              pair('ФБС и ФБО за всё время', fmt(data.shipped) + ' шт'),
+            pair('Активные кабинеты', data.users) + pair('ФБС и ФБО за всё время', fmt(data.shipped) + ' шт'),
           ),
         )
       : '') +

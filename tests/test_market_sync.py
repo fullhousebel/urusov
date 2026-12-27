@@ -116,9 +116,9 @@ class Acceptance(test_live.Base):
             ("delivery_method", {"warehouse_id": 999}),
             ("posting_number", "1234"),
             ("integration_type_flow", "non_integrated"),
-            ("products", [dict(sku=2, quantity=10)]),
+            ("products", [dict(sku=2, quantity=0)]),
             ("products", [dict(sku=1, quantity=True)]),
-            ("products", [dict(sku=1, quantity=9)]),
+            ("products", [dict(sku=1, quantity=9), dict(sku=1, quantity=1)]),
         ]:
             with patch.dict(item, {k: v}):
                 self.assertEqual(self.sync(), {"review": 1})
@@ -481,7 +481,7 @@ class Acceptance(test_live.Base):
             dict(delivery_method={"warehouse_id": 888}),
             dict(fact_delivery_date=None, shipment_date="2025-12-31T23:59:59+03:00"),
             dict(fact_delivery_date="2026-01-01T22:00:00Z"),
-            dict(products=[dict(sku=1, quantity=3), dict(sku=2, quantity=3)]),
+            dict(products=[]),
         ):
             with patch.dict(
                 self.routes, {"/v3/posting/fbs/get": {"result": dict(row, **change)}}
@@ -491,6 +491,8 @@ class Acceptance(test_live.Base):
         self.assertEqual(self.sync(), {"review": 1})
         self.assertFalse(self.view()["jobs"])
         self.assertEqual(self.view()["positions"][-1]["free"], 4)
+        self.assertEqual(self.view()["shipped"], 6)
+        self.assertEqual(self.view()["fbsReviews"][0]["issues"], ["stock"])
 
     def test_discovery_concurrent_and_listing(self):
         from server.acceptance import import_fbs
@@ -644,3 +646,202 @@ class Acceptance(test_live.Base):
         self.account.import_from = "2026-01-01T00:00:00+03:00"
         self.assertEqual(self.sync(), {})
         self.assertFalse(self.view()["jobs"])
+
+    def statement(self):
+        rows = self.view(self.a)["statements"]
+        return [(r["month"], r["fbs"], r["billed"]) for r in rows if r["fbs"]]
+
+    def release(self, reserved=96):
+        self.call(
+            "allocate",
+            self.a,
+            position=self.p,
+            market=WB,
+            bucket="held",
+            previous=reserved,
+            qty=0,
+            verified=False,
+        )
+
+    def test_shortage_repair_and_retry_from_saved_receipt(self):
+        self.discovery()
+        self.allocate(self.p, 96, bucket="held", market=WB)
+        for _ in range(2):
+            self.assertEqual(self.sync(), {"review": 1})
+            self.assertEqual(self.view()["shipped"], 6)
+            self.assertEqual(self.statement(), [("2025-12", 6, 18000)])
+            self.assertEqual(self.view()["positions"][-1]["physical"], 100)
+            self.assertEqual(self.view()["positions"][-1]["free"], 4)
+            self.assertEqual(self.view()["jobs"], [])
+        seller = self.view(self.a)
+        self.assertNotIn("fbsReviews", seller)
+        self.assertEqual(seller["unpostedFbs"][0]["sent"], BEFORE)
+        self.assertEqual(self.view(self.member())["unpostedFbs"], [])
+        self.assertEqual(self.view()["fbsReviews"][0]["issues"], ["stock"])
+        with self.assertRaises(Problem):
+            self.call(
+                "shipment",
+                shop=self.a,
+                market=O,
+                mode="fbs",
+                ref="100-20-1",
+                lines=[dict(position=self.p, qty=1)],
+            )
+        self.call("tariff", service="unit", price=9900, now=AFTER)
+        self.release()
+        self.routes["/v4/posting/fbs/list"]["postings"] = []
+        with patch.object(worker.time, "time", return_value=AFTER + 40 * 86400):
+            self.assertEqual(self.sync(), {"accepted": 1})
+            self.assertEqual(self.sync(), {})
+        self.assertEqual(self.view()["shipped"], 6)
+        self.assertEqual(self.statement(), [("2025-12", 6, 18000)])
+        self.assertEqual(self.view()["positions"][-1]["physical"], 94)
+        self.assertEqual(self.view()["unpostedFbs"], [])
+        self.assertEqual(self.view()["fbsReviews"], [])
+        self.assertEqual(self.view()["jobs"][0]["sent"], BEFORE)
+        with transaction(False) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT COUNT(*) FROM records WHERE kind='receipt'"
+                ).fetchone()[0],
+                1,
+            )
+
+    def test_no_local_lot_and_unknown_product(self):
+        self.discovery()
+        self.fbs["result"]["products"] = [dict(sku=2, quantity=7)]
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.view()["shipped"], 7)
+        self.assertEqual(self.statement(), [("2025-12", 7, 0)])
+        self.assertEqual(self.view()["fbsReviews"][0]["issues"], ["product"])
+        self.account.products["2"] = worker.Product(
+            model="Нет партии", sku="missing", size="42"
+        )
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.statement(), [("2025-12", 7, 21000)])
+        self.assertEqual(self.view()["fbsReviews"][0]["issues"], ["stock"])
+        self.assertEqual(self.view()["positions"][-1]["physical"], 100)
+        self.assertEqual(self.view()["jobs"], [])
+
+    def test_unpriced_receipt_retried_without_second_movement(self):
+        self.discovery()
+        self.call("tariff", service="unit", price=None, now=BEFORE - 1)
+        self.call("tariff", service="unit", price=7000, now=AFTER)
+        for _ in range(2):
+            self.assertEqual(self.sync(), {"review": 1})
+            self.assertEqual(self.statement(), [("2025-12", 6, 0)])
+            self.assertEqual(self.view()["shipped"], 6)
+            self.assertEqual(self.view()["jobs"][0]["invoice"], None)
+            self.assertEqual(self.view()["fbsReviews"][0]["issues"], ["tariff"])
+            self.assertEqual(self.view()["positions"][-1]["physical"], 94)
+        self.call("tariff", service="unit", price=5000, now=BEFORE)
+        self.assertEqual(self.sync(), {"accepted": 1})
+        self.assertEqual(self.sync(), {"duplicate": 1})
+        self.assertEqual(self.statement(), [("2025-12", 6, 30000)])
+        self.assertEqual(self.view()["positions"][-1]["physical"], 94)
+        self.assertEqual(self.view()["fbsReviews"], [])
+
+    def test_shortage_with_tariff_and_late_cancel_concurrent_repair(self):
+        from server.acceptance import retry_fbs
+
+        self.discovery()
+        self.allocate(self.p, 96, bucket="held", market=WB)
+        self.call("tariff", service="unit", price=None, now=BEFORE - 1)
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.view()["fbsReviews"][0]["issues"], ["stock", "tariff"])
+        self.fbs["result"].update(
+            status="cancelled", cancellation={"cancelled_after_ship": True}
+        )
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertTrue(self.view()["fbsReviews"][0]["cancelled"])
+        with transaction(False) as db:
+            key = db.execute("SELECT id FROM records WHERE kind='receipt'").fetchone()[
+                0
+            ]
+        self.release()
+        self.call("tariff", service="unit", price=4000, now=BEFORE)
+        with ThreadPoolExecutor(2) as pool:
+            outcomes = list(pool.map(lambda _: retry_fbs(self.account, key), range(2)))
+        self.assertCountEqual(outcomes, ["duplicate", "accepted"])
+        self.assertEqual(self.sync(), {})
+        self.assertEqual(self.statement(), [("2025-12", 6, 24000)])
+        self.assertTrue(self.view()["jobs"][0]["cancelSeen"])
+        self.assertEqual(self.view()["positions"][-1]["physical"], 94)
+        self.assertEqual(self.view()["shipped"], 6)
+
+    def test_reserved_order_mismatch_counts_api_and_keeps_reserve(self):
+        self.prepare()
+        self.fbs["result"]["products"][0]["quantity"] = 9
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.statement(), [("2025-12", 9, 27000)])
+        self.assertEqual(self.view()["shipped"], 9)
+        self.assertEqual(self.view()["positions"][0]["ordered"], 10)
+        self.assertFalse(self.view()["picking"])
+        self.assertFalse(self.view(self.a)["jobs"])
+        with self.assertRaises(Problem):
+            self.call("progress", key=self.key, expected="ordered", step="cancel")
+        self.fbs["result"]["products"][0]["quantity"] = 10
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.view()["shipped"], 9)
+        self.assertEqual(self.view()["positions"][0]["physical"], 100)
+
+    def test_multiple_skus_shortage_does_not_consume_first_listing(self):
+        self.discovery()
+        self.allocate(self.p, 8)
+        self.account.products["2"] = worker.Product(
+            sku="other", model="Нет партии", size="42"
+        )
+        self.fbs["result"]["products"].append(dict(sku=2, quantity=3))
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.view()["positions"][-1]["listed"], 8)
+        self.assertEqual(self.view()["positions"][-1]["physical"], 100)
+        self.assertEqual(self.statement(), [("2025-12", 9, 27000)])
+        with transaction() as db:
+            db.execute("UPDATE users SET enabled=0 WHERE id=?", (self.a,))
+        with self.assertRaises(Problem):
+            self.sync()
+        self.assertEqual(self.view()["shipped"], 9)
+
+    def test_shortage_beyond_physical_and_preexisting_imbalance(self):
+        self.discovery()
+        # Even a corrupted local count that looks sufficient cannot authorize a movement.
+        with transaction() as db:
+            db.execute(
+                "UPDATE records SET data=json_set(data,'$.physical',4) WHERE id=?",
+                (self.p,),
+            )
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.view()["shipped"], 6)
+        self.assertEqual(self.view()["positions"][-1]["physical"], 4)
+        with transaction() as db:
+            db.execute(
+                "UPDATE records SET data=json_set(data,'$.physical',8) WHERE id=?",
+                (self.p,),
+            )
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.view()["positions"][-1]["physical"], 8)
+        with transaction() as db:
+            db.execute(
+                "UPDATE records SET data=json_set(data,'$.physical',100) WHERE id=?",
+                (self.p,),
+            )
+        self.assertEqual(self.sync(), {"accepted": 1})
+        self.assertEqual(self.sync(), {"duplicate": 1})
+        self.assertEqual(self.view()["positions"][-1]["physical"], 94)
+        self.assertEqual(self.statement(), [("2025-12", 6, 18000)])
+
+    def test_pre_upgrade_receipt_is_not_imported_again(self):
+        self.prepare()
+        self.assertEqual(self.sync(), {"accepted": 1})
+        with transaction() as db:
+            db.execute(
+                "UPDATE records SET data=json_remove(data,'$.issues','$.shop','$.items') WHERE kind='receipt'"
+            )
+        self.assertEqual(self.sync(), {"duplicate": 1})
+        self.fbs["result"].update(
+            status="cancelled", cancellation={"cancelled_after_ship": True}
+        )
+        self.assertEqual(self.sync(), {"late_cancel": 1})
+        self.assertEqual(self.view()["positions"][0]["physical"], 90)
+        self.assertEqual(self.statement(), [("2025-12", 10, 30000)])

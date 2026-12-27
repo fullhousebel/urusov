@@ -74,6 +74,16 @@ def shipment(
     if mode == "fbs":
         require(w.lead)
         check(ref)
+        conflict(
+            not any(
+                r["mode"] == mode
+                and r["market"] == market
+                and r.get("shop") == shop
+                and r["reference"] == ref
+                for r in w.of("receipt").values()
+            ),
+            "Отгрузка уже учтена",
+        )
     else:
         require(w.me == shop)
         check(ref is None, "Номер заявки присвоит склад")
@@ -156,7 +166,9 @@ def progress(
     j = w.get("job", key)
     require(w.lead or (j["mode"] == "fbo" and j["shop"] == w.me))
     fbo = j["mode"] == "fbo"
-    conflict(j["state"] == expected and expected != "cancelled")
+    conflict(
+        not j.get("received") and j["state"] == expected and expected != "cancelled"
+    )
     check(not relist or step == "cancel")
     if expected == "sent":
         conflict(

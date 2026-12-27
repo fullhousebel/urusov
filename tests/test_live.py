@@ -351,10 +351,15 @@ class Stock(Base):
             self.call("progress", key=key, step="next", expected=state)
         with self.assertRaises(Problem):
             self.call("progress", key=key, step="next", expected="delivery")
-        with self.assertRaises(Problem):
-            accept_job(key, 1796112000)
+        self.assertEqual(accept_job(key, 1796112000), "review")
+        self.assertEqual(self.view()["shipped"], 100)
+        self.assertIsNone(self.view()["jobs"][0]["invoice"])
+        self.assertEqual(self.view()["fbsReviews"][0]["issues"], ["tariff"])
+        self.assertEqual(self.view()["positions"][0]["physical"], 0)
         self.call("tariff", service="unit", price=3000, now=1796111900)
-        accept_job(key, 1796112000)
+        self.assertEqual(accept_job(key, 1796112000), "accepted")
+        self.assertEqual(self.view()["positions"][0]["physical"], 0)
+        self.assertEqual(self.view()["fbsReviews"], [])
         self.call("progress", key=key, step="cancel", expected="sent")
         ret = dict(key=key, index=0, qty=2, reference="r", usable=True)
         self.call("returned", **ret)
