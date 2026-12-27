@@ -18,8 +18,9 @@ function newJob(mode, id) {
       fbo ? 'Подать заявку' : 'Записать заказ',
       'shipment',
       { market, mode, shop: id },
-      input('ref', market === 'Ozon' ? (fbo ? 'ID заявки Ozon' : 'Номер отправления Ozon') : (fbo ? 'ID поставки WB' : 'ID задания WB')) +
-        (fbo ? input('destination', 'Направление') : '') +
+      (fbo
+        ? input('destination', 'Склад назначения', 'text', '', false, 'placeholder="Точное название на площадке"')
+        : input('ref', market === 'Ozon' ? 'Номер отправления Ozon' : 'ID задания WB')) +
         rows
           .map((p) =>
             card(
@@ -34,7 +35,7 @@ function newJob(mode, id) {
           )
           .join(''),
       (f) => ({
-        ref: f.ref,
+        ...(fbo ? {} : { ref: f.ref }),
         destination: f.destination || null,
         lines: rows
           .filter((p) => +f[p.id] || +f['h' + p.id])
@@ -103,7 +104,7 @@ function jobCard(j) {
       ' · ' +
       dateTime(j.at) +
       '</small>' +
-      (fbo ? pair('Направление', safe(j.destination)) + pair('План', j.planned || '—') : '') +
+      (fbo ? pair('Направление', safe(j.destination)) + (j.planned ? pair('План', j.planned) : '') : '') +
       j.lines.map((l) => pair(positionLabel(l), l.qty + ' шт')).join('') +
       (j.partial && j.state !== 'cancelled'
         ? '<small>Частичная приёмка. Сданные позиции в истории. Остаток зарезервирован до сверки.</small>'
@@ -143,8 +144,8 @@ function shipments(mode) {
             list(shops(), (p) => btn(shop(p.id), () => newJob(mode, p.id))),
           ),
         )
-    : market
-      ? btn(fbo ? 'Новая заявка' : 'Добавить заказ', () => newJob(mode, me().id))
+    : market && fbo
+      ? btn('Новая заявка', () => newJob(mode, me().id))
       : '';
   const done = (j) => ['sent', 'cancelled'].includes(j.state);
   return (

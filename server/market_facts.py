@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 
 from .acceptance import Fact
 from .core import check, require
@@ -76,9 +76,10 @@ def ozon_fbs(api, ref):
     )
 
 
-def ozon_fbo(api, ref):
+def ozon_fbo(api, ref, order=None):
     oid = numeric_ref(ref)
-    order = single(api.ozon("/v3/supply-order/get", order_ids=[ref])["orders"])
+    if order is None:
+        order = single(api.ozon("/v3/supply-order/get", order_ids=[ref])["orders"])
     require(positive(order["order_id"]) == oid)
     require(
         positive(order["order_tags"]["seller_warehouse_id"]) == api.account.warehouse
@@ -143,7 +144,17 @@ def ozon_fbo(api, ref):
         received.append(str(positive(cargo["cargo_id"])))
     # An aggregate act cannot distribute SKUs or money across different receipt times.
     check(sorted(ids) == sorted(received) and len(dates) == 1)
-    return Fact(str(sid), dates.pop(), quantities, tuple(ids))
+    return Fact(
+        str(sid),
+        dates.pop(),
+        quantities,
+        tuple(ids),
+        destination=(supply.get("storage_warehouse") or {}).get("name", ""),
+        declared=tuple(
+            (str(positive(p["sku_info"]["sku"])), number(p["declared_quantity"]))
+            for p in act["items"]
+        ),
+    )
 
 
 def wb_orders(api):
@@ -165,16 +176,17 @@ def wb_orders(api):
     check(False)
 
 
-def wb_fbs(api, ref):
+def wb_fbs(api, ref, status=None):
     ident = numeric_ref(ref)
     if api.orders is None:
         api.orders = wb_orders(api)
     require(ref in api.orders)
     supply, price = api.orders[ref]
-    status = single(api.wb("status", orders=[ident])["orders"])
+    if status is None:
+        status = single(api.wb("status", orders=[ident])["orders"])
     require(positive(status["id"]) == ident)
     state = status["wbStatus"]
-    if state == "waiting":
+    if state == "waiting" and price is None:
         return None
     if (
         state in ("declined_by_client", "canceled")
@@ -206,7 +218,7 @@ def wb_fbo(api, ref, job):
         and not info.get("discrepancies")
     )
     actual = stamp(info["factDate"])
-    quantities = {}
+    quantities, declared = {}, {}
     for page in range(100):
         rows = api.wb("goods", sid, limit=1000, offset=page * 1000)
         check(isinstance(rows, list) and len(rows) <= 1000)
@@ -217,7 +229,9 @@ def wb_fbo(api, ref, job):
                 and barcode not in quantities
                 and item.get("correctedQuantity") is None
             )
-            quantities[barcode] = positive(item["acceptedQuantity"])
+            quantities[barcode] = number(item["acceptedQuantity"])
+            declared[barcode] = positive(item["quantity"])
+            check(quantities[barcode] <= declared[barcode])
         if len(rows) < 1000:
             break
     else:
@@ -233,5 +247,99 @@ def wb_fbo(api, ref, job):
             packed[line["barcode"]] += n
             total += n
         check(total == positive(box["quantity"]))
-    check(packed == quantities and sorted(ids) == sorted(manifest.packages))
-    return Fact(ref, actual, tuple(quantities.items()), tuple(map(str, ids)))
+    check(packed == declared and sorted(ids) == sorted(manifest.packages))
+    check(sum(declared.values()) == positive(info["quantity"]))
+    return Fact(
+        ref,
+        actual,
+        tuple(quantities.items()),
+        tuple(map(str, ids)),
+        destination=info.get("actualWarehouseName", ""),
+        declared=tuple(packed.items()),
+    )
+
+
+def ozon_postings(api):
+    """The list identifies candidates only. Get the actual date from the detail."""
+
+    def utc(t):
+        return datetime.fromtimestamp(t, timezone.utc).isoformat()
+
+    query = dict(
+        since=utc(api.start),
+        to=utc(api.end),
+        warehouse_ids=[str(api.account.warehouse)],
+        integration_type_flow=["ozon"],
+        statuses=["delivering", "delivered", "cancelled"],
+    )
+    cursor, seen, postings = "", set(), {}
+    for _ in range(100):
+        page = api.ozon("/v4/posting/fbs/list", filter=query, limit=100, cursor=cursor)
+        rows = page["postings"]
+        check(
+            isinstance(rows, list)
+            and len(rows) <= 100
+            and type(page["has_next"]) is bool
+        )
+        for row in rows:
+            if (
+                positive(row["delivery_method"]["warehouse_id"])
+                != api.account.warehouse
+                or row["integration_type_flow"] != "ozon"
+            ):
+                continue
+            ref = row["posting_number"]
+            check(isinstance(ref, str) and row["status"] in query["statuses"])
+            check(ref not in postings or postings[ref] == row["status"])
+            postings[ref] = row["status"]
+        if not page["has_next"]:
+            return postings
+        cursor = page["cursor"]
+        check(rows and isinstance(cursor, str) and cursor and cursor not in seen)
+        seen.add(cursor)
+    check(False)
+
+
+def wb_statuses(api, refs):
+    statuses = {}
+    for i in range(0, len(refs), 1000):
+        batch = refs[i : i + 1000]
+        rows = api.wb("status", orders=[numeric_ref(r) for r in batch])["orders"]
+        check(len(rows) == len(batch))
+        status = {str(positive(row["id"])): row for row in rows}
+        check(set(status) == set(batch))
+        statuses.update(status)
+    return statuses
+
+
+def ozon_supplies(api):
+    """Fetch complete pages before committing any automatic matches."""
+    cursor, seen, orders = "", set(), {}
+    for _ in range(100):
+        page = api.ozon(
+            "/v3/supply-order/list",
+            filter={"states": ["COMPLETED"]},
+            limit=100,
+            last_id=cursor,
+            sort_by="ORDER_STATE_UPDATED_AT",
+            sort_dir="DESC",
+        )
+        ids = page["order_ids"]
+        check(isinstance(ids, list) and len(ids) <= 100)
+        refs = [
+            str(positive(n)) if type(n) is int else str(numeric_ref(n)) for n in ids
+        ]
+        for i in range(0, len(refs), 50):
+            batch = refs[i : i + 50]
+            rows = api.ozon("/v3/supply-order/get", order_ids=batch)["orders"]
+            check(len(rows) == len(batch))
+            found = {str(positive(row["order_id"])): row for row in rows}
+            check(set(found) == set(batch) and not orders.keys() & found.keys())
+            orders.update(found)
+        cursor = page.get("last_id")
+        check(len(ids) < 100 or cursor)
+        if not cursor or not ids:
+            return orders
+        check(isinstance(cursor, str) and cursor not in seen)
+        seen.add(cursor)
+    check(False)

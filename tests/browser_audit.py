@@ -141,7 +141,7 @@ def audit(origin, _first):
         assert page.evaluate(
             """() => {
                 const sent = (iso, qty, overrides = {}) => ({
-                    mode:'fbs', state:'sent', market:'Ozon', shop:'one',
+                    mode:'fbs', state:'sent', source:'api', market:'Ozon', shop:'one',
                     sent:Date.parse(iso)/1000, lines:[{qty}], ...overrides
                 });
                 const now = '2027-01-01T21:00:00Z';
@@ -156,6 +156,7 @@ def audit(origin, _first):
                     sent(now, 128, {state:'cancelled'}),
                     sent(now, 256, {state:'delivery'}),
                     sent(now, 512, {sent:null}),
+                    sent(now, 1024, {source:'manual'}),
                 ];
                 const all = fbsSummary(jobs.filter(selected), '2027-01-02');
                 const original = scope;
@@ -219,6 +220,27 @@ def audit(origin, _first):
         click("Главная")
         page.get_by_role("heading", name="Главная").wait_for()
         sweep(page, "Wildberries")
+        assert page.evaluate("[0,1,2,11,21,24].map(pairs)") == [
+            "0 пар",
+            "1 пара",
+            "2 пары",
+            "11 пар",
+            "21 пара",
+            "24 пары",
+        ]
+        page.locator(".main-photo").click()
+        page.locator("dialog summary").click()
+        assert not page.locator('[data-act="go:orders"]').count()
+        sweep(
+            page,
+            "Seller FBS",
+            modal=True,
+            last="dialog .sheet-body>.stack>small:last-child",
+        )
+        click("Закрыть")
+        click("ФБО")
+        page.get_by_role("heading", name="Поставки ФБО").wait_for()
+        sweep(page, "Seller FBO")
         enter("owner", "Главная")
         assert not page.locator(".market-context,.market-tile").count()
         for role in ("approve", "dispatch"):

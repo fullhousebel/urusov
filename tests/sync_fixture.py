@@ -59,16 +59,22 @@ def ozon_item(ref, qty, actual):
 
 def mock_browser_sync():
     with transaction(False) as db:
-        job = json.loads(
-            db.execute("SELECT data FROM records WHERE kind='job'").fetchone()[0]
+        assert not db.execute("SELECT 1 FROM records WHERE kind='job'").fetchone()
+        position = json.loads(
+            db.execute("SELECT data FROM records WHERE kind='position'").fetchone()[0]
         )
-    account = setup(job)
+    account = setup(dict(shop=position["holder"], market="Ozon", lines=[position]))
     answer = ozon_item("100-20-1", 6, int(time.time()))
 
     def read(host, path, body):
         assert host == "api-seller.ozon.ru"
         if path == "/v1/roles":
-            return {"roles": [{"methods": ["/v3/posting/fbs/get"]}]}
+            return {
+                "roles": [{"methods": ["/v3/posting/fbs/get", "/v4/posting/fbs/list"]}]
+            }
+        if path == "/v4/posting/fbs/list":
+            assert body["filter"]["warehouse_ids"] == ["777"]
+            return dict(has_next=False, postings=[answer["result"]])
         assert path == "/v3/posting/fbs/get" and body == {"posting_number": "100-20-1"}
         return answer
 

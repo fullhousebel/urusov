@@ -31,7 +31,7 @@ function fbsSummary(jobs, today) {
   let week = 0,
     month = 0;
   for (const j of jobs) {
-    if (j.mode !== 'fbs' || j.state !== 'sent' || !j.sent) continue;
+    if (j.mode !== 'fbs' || j.state !== 'sent' || j.source !== 'api' || !j.sent) continue;
     const date = day.format(j.sent * 1000);
     if (date > today) continue;
     const qty = sum(j.lines, (l) => l.qty);
@@ -42,12 +42,17 @@ function fbsSummary(jobs, today) {
   return { today: days[today] || 0, week, month, days };
 }
 const selectedFbs = () => fbsSummary(data.jobs.filter(selected), data.today);
+function pairs(qty) {
+  const end = qty % 10;
+  const unit = qty % 100 >= 11 && qty % 100 <= 14 ? 'пар' : end === 1 ? 'пара' : end >= 2 && end <= 4 ? 'пары' : 'пар';
+  return fmt(qty) + ' ' + unit;
+}
 async function fbsDetails() {
   // A handover or the start of a new day may have changed the totals.
   await refresh();
   if (!market || page !== 'home') return;
   const report = selectedFbs();
-  const count = (label, qty) => pair(label, fmt(qty) + ' шт');
+  const count = (label, qty) => pair(label, pairs(qty));
   sheet(
     'Отгружено ФБС',
     '<small>' + safe(market) + (scope ? ' · ' + shop(scope) : '') + '</small>' +
@@ -65,15 +70,18 @@ async function fbsDetails() {
         ),
       ) +
       '<small>По дате фактической сдачи. Время московское.</small>' +
-      cta('go:orders', 'Заказы ФБС'),
+      (market === 'Wildberries'
+        ? '<small>WB не передаёт точное время приёмки каждой пары. Отгрузки без подтверждённой даты в итог не входят.</small>'
+        : '') +
+      (lead() ? cta('go:orders', 'Заказы ФБС') : ''),
   );
 }
 function home() {
   const photo = action(
     bind(fbsDetails),
     '<span class="hero-caption"><span>Сегодня отгружено ФБС</span><strong>' +
-      fmt(selectedFbs().today) +
-      ' шт</strong></span>' +
+      pairs(selectedFbs().today) +
+      '</strong></span>' +
       icon('ArrowUpRight', 18),
     'work-photo main-photo',
   );

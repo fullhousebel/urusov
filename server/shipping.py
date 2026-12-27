@@ -67,16 +67,22 @@ def shipment(
     shop: Id,
     market: Market,
     mode: Literal["fbs", "fbo"],
-    ref: Text,
     lines: Annotated[list[Selection], Field(min_length=1, max_length=100)],
     destination: Text | None = None,
+    ref: Text | None = None,
 ):
-    require(w.me == shop or (w.lead and mode == "fbs"))
+    if mode == "fbs":
+        require(w.lead)
+        check(ref)
+    else:
+        require(w.me == shop)
+        check(ref is None, "Номер заявки присвоит склад")
     w.shop(shop, market)
     check(len(set(x.position for x in lines)) == len(lines))
     check((mode == "fbo") == bool(destination), "Укажи направление ФБО")
     conflict(
-        not any(
+        ref is None
+        or not any(
             (j["shop"], j["market"], j["mode"], j["ref"]) == (shop, market, mode, ref)
             for j in w.of("job").values()
         ),
@@ -118,6 +124,8 @@ def shipment(
         cancellation=False,
         history=[],
     )
+    if mode == "fbo":
+        w.get("job", key).update(ref="ФБО-" + key[:12].upper(), internal=True)
     for x in lines:
         balance(w, w.get("position", x.position))
     return key
@@ -146,7 +154,7 @@ def progress(
     relist: bool = False,
 ):
     j = w.get("job", key)
-    require(w.lead or j["shop"] == w.me)
+    require(w.lead or (j["mode"] == "fbo" and j["shop"] == w.me))
     fbo = j["mode"] == "fbo"
     conflict(j["state"] == expected and expected != "cancelled")
     check(not relist or step == "cancel")

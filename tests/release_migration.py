@@ -115,9 +115,14 @@ def legacy_run(revision):
         check_state(c.get("/api/state").json())
 
 
-def check_state(state):
+def check_state(state, *, hidden=False):
     assert not state["setup"]
     assert state["positions"][0]["free"] == 19
+    if hidden:
+        assert state["jobs"] == []
+        assert state["positions"][0]["ordered"] == 3
+        assert state["batches"][0]["photos"]
+        return
     assert state["jobs"][0]["ref"] == "test-order"
     assert state["jobs"][0]["state"] == "ordered"
     assert state["jobs"][0]["lines"][0]["qty"] == 3
@@ -230,7 +235,7 @@ class Migration(unittest.TestCase):
                 assert set(c.get("/api/state").json()) == {"pending"}
                 accept(c)
                 state = c.get("/api/state").json()
-                check_state(state)
+                check_state(state, hidden=role == "seller")
                 assert state["me"]["role"] == role
             assert set(state["me"]["flags"]) == {"cost", "distribute"}
             assert (
@@ -269,7 +274,7 @@ class Migration(unittest.TestCase):
                 documents.publish(db, bundle())
                 assert history(db) == original
             for c in (a, b):
-                check_state(c.get("/api/state").json())
+                check_state(c.get("/api/state").json(), hidden=c is b)
                 assert "publication" not in c.get("/api/agreements").json()
             restored = root / "after.db"
             roundtrip(restored)

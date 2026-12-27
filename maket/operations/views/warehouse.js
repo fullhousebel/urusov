@@ -9,8 +9,7 @@ const alloc = (p) =>
 const positionLabel = (p) => itemName(p) + ' · партия ' + p.lot.slice(-6);
 const amounts = (p) =>
   pair('Свободно', p.free) +
-  pair('В продаже ФБС', p.listed) +
-  pair('Заказано', p.ordered) +
+  pair('Резерв ФБС', p.listed + p.ordered) +
   pair('Резерв ФБО', p.held) +
   pair('В заявках ФБО', p.active) +
   pair('На подтверждении', p.pending) +
@@ -89,12 +88,12 @@ function giveBack(p, all) {
   sheet(
     'Вернуть · ' + nameOf(p.owner),
     list(positions, (x) => pair(positionLabel(x), x.free + ' шт свободно')) +
-      '<small>Сначала сними нужное количество с продажи на площадках и проверь новые заказы.</small>' +
+      '<small>Сначала сними нужное количество с продажи на площадках и проверь оставшийся резерв.</small>' +
       op(
         'Вернуть поставщику',
         'give_back',
         { owner: p.owner, all_free: all },
-        (all ? '' : num('qty', 'Шт')) + tick('verified', 'Продажи и заказы сверены', false, true),
+        (all ? '' : num('qty', 'Шт')) + tick('verified', 'Продажи и резервы сверены', false, true),
         (f) => ({
           verified: !!f.verified,
           amounts: Object.fromEntries(positions.map((x) => [x.id, all ? x.free : +f.qty])),
@@ -111,9 +110,8 @@ function positionDetail(p) {
         'Сохранить',
         'allocate',
         { position: p.id, market, bucket: key, previous: a[key] },
-        num('qty', 'Новое количество', a[key], 0) +
-          (key === 'listed' ? tick('verified', 'Сверил продажу и заказы на площадке', false, true) : ''),
-        (f) => ({ qty: +f.qty, verified: !!f.verified }),
+        num('qty', 'Новое количество', a[key], 0),
+        (f) => ({ qty: +f.qty, verified: false }),
       ),
     );
   const controls =
@@ -121,18 +119,6 @@ function positionDetail(p) {
       ? group(market) +
         pair('Карточка', statuses[a.status]) +
         (a.mismatch ? '<small>Расхождение · на площадке ' + a.reported + ' шт. Нужна сверка.</small>' : '') +
-        details(
-          'Ручная сверка',
-          op(
-            'Записать сверку',
-            'reconcile',
-            { position: p.id, market },
-            select('status', 'Карточка', Object.entries(statuses), a.status) +
-              num('reported', 'На площадке в продаже', a.listed, 0),
-            (f) => ({ status: f.status, reported: +f.reported }),
-          ),
-        ) +
-        allocation('listed', 'В продаже ФБС · ' + a.listed) +
         allocation('held', 'Отложить или освободить ФБО · ' + a.held) +
         btn('Запросить товар', () => ask(p))
       : '') +

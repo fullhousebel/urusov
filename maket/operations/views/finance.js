@@ -283,7 +283,7 @@ function ownerReport() {
   return (
     title('Партии по получателям') +
     stack(
-      (feature('demand') ? demandForm() : '') +
+      (me().role === 'owner' && feature('demand') ? demandForm() : '') +
         (!lead() && data.owners.length
           ? details(
               'Группы размеров',

@@ -40,16 +40,23 @@ class Acceptance(test_live.Base):
             self.allocate(self.p, n, market=market)
         self.key = self.call(
             "shipment",
-            self.a,
+            self.a if mode == "fbo" else self.lead,
             shop=self.a,
             market=market,
             mode=mode,
-            ref="123",
+            ref="123" if mode == "fbs" else None,
             destination="Склад" if mode == "fbo" else None,
             lines=[dict(position=self.p, qty=n)],
             now=BEFORE - 10,
         )
-        self.account = setup(self.view(self.a)["jobs"][0], SELLERS[market])
+        if mode == "fbo":
+            # Historical jobs carried the external order ID as ref before discovery.
+            with transaction() as db:
+                db.execute(
+                    "UPDATE records SET data=json_remove(json_set(data,'$.ref','123'),'$.internal') WHERE id=?",
+                    (self.key,),
+                )
+        self.account = setup(self.view()["jobs"][0], SELLERS[market])
         self.profile = {"sid": SELLERS[WB]}
         self.roles = {"roles": [{"methods": sorted(worker.OZON_READ)}]}
         self.fbs = ozon_item("123", n, BEFORE)
@@ -59,6 +66,10 @@ class Acceptance(test_live.Base):
         def read(host, path, body=None):
             if path == "/v1/roles":
                 return self.roles
+            if path == "/v4/posting/fbs/list":
+                return self.routes.get(path, {"has_next": False, "postings": []})
+            if path.startswith("/api/v3/orders?") and path not in self.routes:
+                return {"next": 0, "orders": []}
             return self.routes[path]
 
         with (
@@ -262,18 +273,20 @@ class Acceptance(test_live.Base):
         self.assertEqual(self.sync(), {"review": 1})
         self.assertEqual(self.view()["shipped"], 0)
 
-    def test_wb_fbw_manifest(self):
+    def wb_manifest(self):
         self.prepare("fbo", WB)
         self.routes = {
             "/api/v1/supplies/123": dict(
                 statusID=5,
                 boxTypeID=1,
                 actualWarehouseID=3,
+                actualWarehouseName="Склад",
+                quantity=10,
                 factDate="2025-12-31T20:59:59Z",
                 acceptedQuantity=10,
             ),
             "/api/v1/supplies/123/goods?limit=1000&offset=0": [
-                dict(barcode="1", acceptedQuantity=10)
+                dict(barcode="1", acceptedQuantity=10, quantity=10)
             ],
             "/api/v1/supplies/123/package": [
                 dict(
@@ -281,6 +294,9 @@ class Acceptance(test_live.Base):
                 )
             ],
         }
+
+    def test_wb_fbw_manifest(self):
+        self.wb_manifest()
         self.assertEqual(self.sync(), {"review": 1})
         self.account.fbw["123"] = worker.Manifest(
             job=self.key, destination=3, packages=[44]
@@ -362,7 +378,7 @@ class Acceptance(test_live.Base):
         with self.assertRaises(Problem):
             record_fact(self.account, self.key, "fbs", "123", fact)
         self.assertEqual(self.view()["shipped"], 0)
-        self.account = setup(self.view(self.a)["jobs"][0])
+        self.account = setup(self.view()["jobs"][0])
         self.assertEqual(self.sync(), {"accepted": 1})
         # Simulate the original pre-import format with no API receipt.
         with transaction() as db:
@@ -398,12 +414,233 @@ class Acceptance(test_live.Base):
             shop=self.a,
             market=O,
             mode="fbo",
-            ref="456",
             destination="Склад",
             lines=[dict(position=self.p, qty=4)],
             now=BEFORE - 10,
         )
+        ref = self.view()["jobs"][-1]["ref"]
         fact = Fact("199", AFTER, (("1", 4),), ("88",))
         with self.assertRaises(Problem):
-            record_fact(self.account, other, "fbo", "456", fact)
+            record_fact(self.account, other, "fbo", ref, fact)
         self.assertEqual(self.view()["shipped"], 6)
+
+    def discovery(self, market=O):
+        with patch.object(worker.time, "time", return_value=BEFORE - 100):
+            self.p = self.receive(item=dict(test_live.ITEM, sku="new"))
+        position = self.view(self.a)["positions"][-1]
+        self.account = setup(
+            dict(shop=self.a, market=market, lines=[position]), SELLERS[market]
+        )
+        self.profile = {"sid": SELLERS[WB]}
+        self.roles = {"roles": [{"methods": sorted(worker.OZON_READ)}]}
+        self.fbs = ozon_item("100-20-1", 6, BEFORE)
+        self.routes = {
+            "/v4/posting/fbs/list": dict(has_next=False, postings=[self.fbs["result"]]),
+            "/v3/posting/fbs/get": self.fbs,
+        }
+
+    def test_discovered_without_order_midnight_and_replay(self):
+        self.discovery()
+        self.assertFalse(self.view()["jobs"])
+        self.assertEqual(self.sync(), {"accepted": 1})
+        self.assertEqual(self.sync(), {"duplicate": 1})
+        job = self.view()["jobs"][0]
+        self.assertEqual((job["sent"], job["invoice"]["total"]), (BEFORE, 18000))
+        self.assertEqual(self.view()["positions"][-1]["physical"], 94)
+        self.assertEqual(self.view()["shipped"], 6)
+        self.assertFalse(self.view(self.member())["jobs"])
+        self.assertNotIn("history", self.view(self.a)["jobs"][0])
+        self.fbs["result"].update(
+            status="cancelled", cancellation={"cancelled_after_ship": True}
+        )
+        self.assertEqual(self.sync(), {"late_cancel": 1})
+        self.assertEqual(self.sync(), {})
+        self.assertEqual(self.view()["shipped"], 6)
+        self.assertEqual(self.view()["positions"][-1]["physical"], 94)
+
+    def test_discovery_early_cancellation_and_stale_response(self):
+        self.discovery()
+        with patch.dict(
+            self.fbs["result"],
+            status="cancelled",
+            fact_delivery_date=None,
+            cancellation={"cancelled_after_ship": False},
+        ):
+            self.assertEqual(self.sync(), {"cancelled": 1})
+            self.assertEqual(self.sync(), {"duplicate": 1})
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertFalse(self.view()["jobs"])
+        self.assertEqual(self.view()["positions"][-1]["physical"], 100)
+
+    def test_discovery_warehouse_time_and_reserves(self):
+        self.discovery()
+        row = self.fbs["result"]
+        with patch.dict(row, delivery_method={"warehouse_id": 888}):
+            self.assertEqual(self.sync(), {})
+        for change in (
+            dict(delivery_method={"warehouse_id": 888}),
+            dict(fact_delivery_date=None, shipment_date="2025-12-31T23:59:59+03:00"),
+            dict(fact_delivery_date="2026-01-01T22:00:00Z"),
+            dict(products=[dict(sku=1, quantity=3), dict(sku=2, quantity=3)]),
+        ):
+            with patch.dict(
+                self.routes, {"/v3/posting/fbs/get": {"result": dict(row, **change)}}
+            ):
+                self.assertEqual(self.sync(), {"review": 1})
+        self.allocate(self.p, 96, market=WB)
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertFalse(self.view()["jobs"])
+        self.assertEqual(self.view()["positions"][-1]["free"], 4)
+
+    def test_discovery_concurrent_and_listing(self):
+        from server.acceptance import import_fbs
+
+        self.discovery()
+        self.allocate(self.p, 9)
+        fact = Fact("100-20-1", BEFORE, (("1", 6),))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(
+                pool.map(lambda _: import_fbs(self.account, fact), range(2))
+            )
+        self.assertCountEqual(outcomes, ["accepted", "duplicate"])
+        self.assertEqual(self.view()["positions"][-1]["listed"], 3)
+        self.assertEqual(self.view()["positions"][-1]["free"], 91)
+
+    def test_wb_discovery_does_not_invent_date(self):
+        self.discovery(WB)
+        path = f"/api/v3/orders?limit=1000&next=0&dateFrom={AFTER + 600 - 28 * 86400}&dateTo={AFTER + 600}"
+        self.routes = {
+            path: dict(
+                next=0,
+                orders=[
+                    dict(
+                        id=45,
+                        warehouseId=777,
+                        scanPrice=10,
+                        supplyId="WB-1",
+                        scanDt="2025-12-31T20:59:59Z",
+                    ),
+                    dict(id=46, warehouseId=888),
+                ],
+            ),
+            "/api/v3/orders/status": dict(
+                orders=[dict(id=45, wbStatus="sorted", supplierStatus="complete")]
+            ),
+        }
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertFalse(self.view()["jobs"])
+        self.routes[path]["orders"][0].update(supplyId=None, scanPrice=None)
+        self.routes["/api/v3/orders/status"]["orders"][0].update(
+            wbStatus="canceled", supplierStatus="cancel"
+        )
+        self.assertEqual(self.sync(), {"cancelled": 1})
+
+    def test_seller_cannot_create_or_mutate_fbs(self):
+        self.discovery()
+        args = dict(
+            shop=self.a,
+            market=O,
+            mode="fbs",
+            ref="100-20-1",
+            lines=[dict(position=self.p, qty=6)],
+        )
+        self.allocate(self.p, 10)
+        with self.assertRaises(Problem):
+            self.call("shipment", self.a, **args)
+        key = self.call("shipment", **args)
+        self.assertFalse(self.view(self.a)["jobs"])
+        with self.assertRaises(Problem):
+            self.call("progress", self.a, key=key, step="cancel", expected="ordered")
+        with self.assertRaises(Problem):
+            self.call("shipment", self.a, **dict(args, mode="fbo", destination="Склад"))
+
+    def internal(self, market=O, destination="Склад"):
+        return self.call(
+            "shipment",
+            self.a,
+            market=market,
+            shop=self.a,
+            mode="fbo",
+            destination=destination,
+            lines=[dict(position=self.p, qty=10)],
+            now=BEFORE - 10,
+        )
+
+    def fbo_discovery(self):
+        self.fbo()
+        # Replace the legacy fixture with a fresh internal request.
+        with transaction() as db:
+            db.execute("DELETE FROM records WHERE kind='job'")
+        self.key = self.internal()
+        self.routes["/v3/supply-order/list"] = dict(order_ids=["123"], last_id="")
+        order = self.routes["/v3/supply-order/get"]["orders"][0]
+        order["supplies"][0]["storage_warehouse"] = {"name": "СКЛАД"}
+        return order
+
+    def test_auto_fbo_partial_exact_match(self):
+        self.fbo_discovery()
+        self.assertEqual(self.sync(), {"partial": 1})
+        self.assertEqual(self.sync(), {})
+        first, child = self.view()["jobs"]
+        self.assertEqual(first["externalRef"], "123")
+        self.assertTrue(first["ref"].startswith("ФБО-"))
+        self.assertNotIn("externalRef", self.view(self.a)["jobs"][0])
+        self.assertEqual((first["lines"][0]["qty"], child["sent"]), (4, AFTER))
+        self.assertEqual(self.view()["shipped"], 6)
+        self.assertEqual(self.free(), 90)
+
+    def test_fbo_wrong_warehouse_destination_and_ambiguous_request(self):
+        order = self.fbo_discovery()
+        with patch.dict(order["order_tags"], seller_warehouse_id=778):
+            self.assertEqual(self.sync(), {})
+        with patch.dict(order["supplies"][0]["storage_warehouse"], name="Другой склад"):
+            self.assertEqual(self.sync(), {})
+        self.internal()
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertTrue(all(j.get("review") for j in self.view()["jobs"]))
+        self.assertEqual(self.view()["shipped"], 0)
+
+    def test_fbo_multiple_supply_candidates(self):
+        order = self.fbo_discovery()
+        self.routes["/v3/supply-order/list"]["order_ids"].append("124")
+        self.routes["/v3/supply-order/get"]["orders"].append(dict(order, order_id=124))
+        self.assertEqual(self.sync(), {"review": 2})
+        self.assertEqual(self.view()["shipped"], 0)
+
+    def test_wb_match_by_manifest_without_job_id(self):
+        self.wb_manifest()
+        with transaction() as db:
+            db.execute("DELETE FROM records WHERE kind='job'")
+        self.internal(WB)
+        self.account.fbw["123"] = worker.Manifest(destination=3, packages=[44])
+        with patch.dict(self.routes["/api/v1/supplies/123"], actualWarehouseID=999):
+            self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.view()["shipped"], 0)
+        self.routes["/api/v1/supplies/123"]["acceptedQuantity"] = 7
+        self.routes["/api/v1/supplies/123/goods?limit=1000&offset=0"][0][
+            "acceptedQuantity"
+        ] = 7
+        self.assertEqual(self.sync(), {"partial": 1})
+        self.assertEqual(self.sync(), {})
+        self.assertEqual(self.view()["shipped"], 7)
+        self.assertEqual(self.view()["jobs"][0]["lines"][0]["qty"], 3)
+
+    def test_conflicting_list_and_detail_do_not_post(self):
+        self.discovery()
+        rows = self.routes["/v4/posting/fbs/list"]["postings"]
+        rows[0] = dict(self.fbs["result"], status="cancelled")
+        self.assertEqual(self.sync(), {"review": 1})
+        rows.append(self.fbs["result"])
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertFalse(self.view()["jobs"])
+        self.assertEqual(self.view()["positions"][-1]["physical"], 100)
+
+    def test_incomplete_cursor_does_not_post(self):
+        self.discovery()
+        self.routes["/v4/posting/fbs/list"].update(cursor="loop", has_next=True)
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertFalse(self.view()["jobs"])
+        self.routes["/v4/posting/fbs/list"].update(has_next=False)
+        self.account.import_from = "2026-01-01T00:00:00+03:00"
+        self.assertEqual(self.sync(), {})
+        self.assertFalse(self.view()["jobs"])

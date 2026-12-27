@@ -260,9 +260,7 @@ class Stock(Base):
         self.assertEqual(self.free(), 15)
         with self.assertRaises(Problem):
             self.order(p, 6)
-        self.call(
-            "progress", self.a, key=j, step="cancel", expected="ordered", relist=True
-        )
+        self.call("progress", key=j, step="cancel", expected="ordered", relist=True)
         self.assertEqual(self.free(), 15)
         self.assertEqual(self.view()["shipped"], 0)
 
@@ -336,7 +334,6 @@ class Stock(Base):
     def order(self, p, n, ref="123", **args):
         return self.call(
             "shipment",
-            self.a,
             shop=self.a,
             mode="fbs",
             ref=ref,
@@ -411,7 +408,7 @@ class Stock(Base):
             lines=[dict(position=p, qty=20, held=20)],
             destination="Склад",
         )
-        key = self.call("shipment", self.a, ref="1", **args)
+        key = self.call("shipment", self.a, **args)
         with self.assertRaises(Problem):
             self.call("progress", key=key, expected="pending", step="handover")
         self.assertEqual(self.free(), 80)
@@ -434,7 +431,7 @@ class Stock(Base):
             if i:
                 self.call("tariff", service="box", shop=self.a, price=10000)
                 self.call("discount", shop=self.a, market=O, unit=50, box=50)
-            key = self.call("shipment", self.a, ref=str(i + 2), **args)
+            key = self.call("shipment", self.a, **args)
             for step in ["pending", "confirmed", "packing"]:
                 self.call("progress", key=key, step="next", expected=step)
             with self.assertRaises(Problem):

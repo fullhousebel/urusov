@@ -22,15 +22,26 @@ from tests.sync_fixture import mock_browser_sync
 
 def public_entry(browser, origin):
     """Cover compact phones, wide phones, tablet and desktop without signing in."""
-    for width, height in ((320, 568), (375, 667), (393, 852), (430, 932), (768, 1024), (1280, 800)):
+    for width, height in (
+        (320, 568),
+        (375, 667),
+        (393, 852),
+        (430, 932),
+        (768, 1024),
+        (1280, 800),
+    ):
         page = browser.new_page(viewport={"width": width, "height": height})
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(origin)
         page.locator(".entry-public").wait_for()
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
+            width
+        )
         assert page.get_by_role("button", name="Войти", exact=True).count() == 1
-        assert page.locator(".entry-photo img").evaluate("i=>i.decode().then(()=>i.naturalWidth>0)")
+        assert page.locator(".entry-photo img").evaluate(
+            "i=>i.decode().then(()=>i.naturalWidth>0)"
+        )
         assert page.locator("[name=login]").is_visible()
         page.get_by_role("button", name="Посмотреть демо").click()
         assert page.locator("dialog[open] .entry-demo").count() == 5
@@ -97,7 +108,9 @@ def run(origin, first):
             click(page, "Подтвердить и продолжить")
             assert not page.locator("[name=surname]").count()
             assert page.locator("dialog .decision").count() == 3
-            assert not page.locator("dialog select, dialog [name=portrait], dialog [name=cookies]").count()
+            assert not page.locator(
+                "dialog select, dialog [name=portrait], dialog [name=cookies]"
+            ).count()
             assert "publication" not in page.locator("dialog").inner_text()
             notice = page.locator("dialog summary").filter(has_text="cookies")
             notice.click()
@@ -140,8 +153,12 @@ def run(origin, first):
             for market in ("Wildberries", "Ozon"):
                 choose_market(page, market)
                 page.locator("#install-banner").wait_for()
-                assert page.locator("nav").evaluate("n=>getComputedStyle(n).position==='fixed'")
-                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                assert page.locator("nav").evaluate(
+                    "n=>getComputedStyle(n).position==='fixed'"
+                )
+                assert page.evaluate(
+                    "document.documentElement.scrollWidth <= innerWidth"
+                )
                 if market == "Wildberries":
                     page.locator(".market-context").click()
                     page.get_by_role("heading", name="Выбор площадки").wait_for()
@@ -237,22 +254,15 @@ def run(origin, first):
             page.get_by_role("heading", name="Услуги склада").wait_for()
         click(b, "Остатки")
         b.locator("main button").filter(has_text="Модель").first.click()
-        b.locator("summary").filter(has_text="В продаже ФБС").click()
-        b.locator("input[name=qty]:visible").fill("40")
-        b.locator("input[type=checkbox]:visible").check()
-        click(b, "Сохранить")
-        b.get_by_text("свободно 18 шт", exact=False).wait_for()
+        assert not b.get_by_text("Ручная сверка").count()
+        click(b, "Закрыть")
         click(b, "Главная")
-        assert b.locator(".main-photo strong").inner_text() == "0 шт"
+        assert b.locator(".main-photo strong").inner_text() == "0 пар"
         assert not b.get_by_text("Весь склад · все магазины").count()
         b.locator(".main-photo").click()
-        click(b, "Заказы ФБС")
-        click(b, "Добавить заказ")
-        fill(b, ref="100-20-1")
-        b.locator("dialog input[type=number]").fill("6")
-        click(b, "Записать заказ")
-        b.get_by_text("100-20-1 · Ожидает сдачи").wait_for()
-        assert not b.get_by_role("button", name="Сдача ФБС").count()
+        b.locator("dialog[open]").get_by_text("Сегодня", exact=True).wait_for()
+        assert not b.locator('[data-act="go:orders"]').count()
+        click(b, "Закрыть")
         a.reload()
         choose_market(a)
         a.locator(".finance-card").click()
@@ -261,24 +271,22 @@ def run(origin, first):
         click(a, "Сохранить ставку")
         a.get_by_text("Сборка за шт ·", exact=False).first.wait_for(state="attached")
         click(a, "Главная")
-        assert a.locator(".main-photo strong").inner_text() == "0 шт"
+        assert a.locator(".main-photo strong").inner_text() == "0 пар"
         assert not a.locator(".order-card").count()
-        a.locator(".main-photo").click()
-        click(a, "Заказы ФБС")
-        a.get_by_text("100-20-1 · Ожидает сдачи").wait_for()
-        assert not a.get_by_role("button", name="Сдача ФБС").count()
         mock_browser_sync()
         a.reload()
         choose_market(a)
-        assert a.locator(".main-photo strong").inner_text() == "6 шт"
+        assert a.locator(".main-photo strong").inner_text() == "6 пар"
         b.reload()
         choose_market(b)
-        assert b.locator(".main-photo strong").inner_text() == "6 шт"
+        assert b.locator(".main-photo strong").inner_text() == "6 пар"
         b.locator(".main-photo").click()
         b.locator("dialog[open]").get_by_text("Сегодня", exact=True).wait_for()
-        assert b.locator("dialog b").all_text_contents()[:3] == ["6 шт"] * 3
+        assert not b.locator('[data-act="go:orders"]').count()
+        assert b.get_by_text("100-20-1", exact=False).count() == 0
+        assert b.locator("dialog b").all_text_contents()[:3] == ["6 пар"] * 3
         b.locator("dialog summary").click()
-        b.locator("dialog details").get_by_text("6 шт").wait_for()
+        b.locator("dialog details").get_by_text("6 пар").wait_for()
         click(b, "Закрыть")
         b.locator(".finance-card").filter(has_text="180").wait_for()
         b.locator(".finance-card").click()
@@ -296,9 +304,12 @@ def run(origin, first):
         b.locator(".finance-card").filter(has_text="20").wait_for()
         click(b, "ФБО")
         click(b, "Новая заявка")
-        fill(b, ref="ФБО один", destination="Пункт")
+        b.locator("dialog input[name=destination]").wait_for()
+        assert not b.locator("dialog input[name=ref]").count()
+        fill(b, destination="Пункт")
         b.locator("dialog input[type=number]").first.fill("8")
         click(b, "Подать заявку")
+        b.get_by_text("ФБО-", exact=False).first.wait_for()
         click(b, "Запросить отмену")
         b.get_by_text("Запрошена отмена").wait_for()
         click(a, "ФБО")

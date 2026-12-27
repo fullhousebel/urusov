@@ -199,7 +199,7 @@ function render() {
     stock: stockScreen,
     requests: transfers,
     jobs: () => shipments('fbo'),
-    orders: () => shipments('fbs'),
+    orders: () => (lead() ? shipments('fbs') : home()),
     returns: returnsScreen,
     money: finance,
     report: ownerReport,

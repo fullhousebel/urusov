@@ -180,7 +180,8 @@ def demand(w, start, end, market):
         for line in j["lines"]:
             if line["owner"] != w.me:
                 continue
-            if inside(j["at"]):
+            # Discovery confirms the handover date only, not the order date.
+            if not j.get("discovered") and inside(j["at"]):
                 row(line)["orders"] += line["qty"]
             if inside(j.get("cancelled") or j.get("lateCancel")):
                 row(line)["cancelled"] += line["qty"]
@@ -254,7 +255,21 @@ def snapshot(w):
     )
     if w.role in FACTORY:
         return data
-    jobs = [j for j in w.of("job").values() if w.lead or j["shop"] == w.me]
+    jobs = []
+    for j in w.of("job").values():
+        if w.lead:
+            jobs.append(j)
+        elif j["shop"] == w.me and j["market"] in w.u["shops"]:
+            if j["mode"] == "fbs" and j["state"] != "sent":
+                continue
+            visible = {
+                k: v
+                for k, v in j.items()
+                if k not in ("history", "externalRef", "internal")
+            }
+            if visible["state"] in ("packing", "ready"):
+                visible["state"] = "confirmed"
+            jobs.append(visible)
     payments = [p for p in w.of("payment").values() if w.lead or p["shop"] == w.me]
     rooms = [r for r in w.of("room").values() if room_allowed(w, r)]
     channels = set(MARKETS if w.lead else w.u["shops"]) | {r["id"] for r in rooms}

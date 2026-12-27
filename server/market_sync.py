@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from . import market_facts as facts
-from .acceptance import assigned, record_fact, review
+from .acceptance import assigned, import_fbs, link_supplies, record_fact, review
 from .accounts import Market
 from .core import Id, Problem, Text, check, require, transaction
 from .shop_names import _read, seller_id
@@ -29,7 +29,7 @@ class Product(Strict):
 
 
 class Manifest(Strict):
-    job: Id
+    job: Id | None = None
     destination: int = Field(gt=0)
     packages: list[int] = Field(min_length=1)
 
@@ -43,12 +43,15 @@ class Account(Strict):
     products: dict[str, Product] = Field(min_length=1)
     fbw: dict[str, Manifest] = {}
     box: Text | None = None
+    import_from: str | None = None
 
 
 OZON_READ = frozenset(
     {
         "/v1/roles",
         "/v3/posting/fbs/get",
+        "/v4/posting/fbs/list",
+        "/v3/supply-order/list",
         "/v3/supply-order/get",
         "/v1/supply-order/act/product/get",
         "/v1/cargoes/supplies/get",
@@ -76,6 +79,9 @@ class Reader:
         self.orders = None
         self.end = int(time.time())
         self.start = self.end - 28 * 86400
+        if account.import_from:
+            self.start = max(self.start, facts.stamp(account.import_from))
+            check(self.start <= self.end)
         self.next_call = 0
 
     def _request(self, host, path, body=None):
@@ -167,17 +173,124 @@ def verify_account(api):
         check(len(set(manifest.packages)) == len(manifest.packages))
 
 
+INVALID = (
+    Problem,
+    ValueError,
+    TypeError,
+    KeyError,
+    OverflowError,
+    AttributeError,
+    RecursionError,
+)
+
+
+def discover_fbs(api, existing):
+    counts = Counter()
+    ozon = api.account.market == "Ozon"
+    if ozon:
+        refs = facts.ozon_postings(api)
+    else:
+        api.orders = facts.wb_orders(api)
+        refs = facts.wb_statuses(
+            api, [ref for ref in api.orders if ref not in existing]
+        )
+    for ref, status in refs.items():
+        if ref in existing:
+            known = existing[ref]
+            # Older locally-entered records are reconciled below. For an
+            # imported receipt only a later cancellation needs another GET.
+            if not known.get("discovered") or known.get("cancelSeen"):
+                continue
+            if status != "cancelled":
+                counts["duplicate"] += 1
+                continue
+        try:
+            fact = facts.ozon_fbs(api, ref) if ozon else facts.wb_fbs(api, ref, status)
+            if ozon and fact is not None:
+                check(fact.cancelled == (status == "cancelled"))
+            if fact is None:
+                result = "pending"
+            elif fact.accepted and fact.accepted < api.start:
+                continue
+            else:
+                result = import_fbs(api.account, fact)
+        except INVALID:
+            result = "review"
+        counts[result] += 1
+    return counts
+
+
+def discover_fbo(api, reserved, earliest):
+    account = api.account
+    candidates = {}
+    if account.market == "Ozon":
+        for ref, order in facts.ozon_supplies(api).items():
+            if (
+                ref in reserved
+                or (order.get("order_tags") or {}).get("seller_warehouse_id")
+                != account.warehouse
+            ):
+                continue
+            if (
+                order.get("state_updated_date")
+                and facts.stamp(order["state_updated_date"]) < earliest
+            ):
+                continue
+            fact = facts.ozon_fbo(api, ref, order)
+            if fact and fact.accepted:
+                check(
+                    isinstance(fact.destination, str)
+                    and fact.destination
+                    and fact.declared
+                )
+                candidates[ref] = fact
+    else:
+        # The independent package register identifies URUSOV, the WB destination does not.
+        for ref, manifest in account.fbw.items():
+            if ref in reserved:
+                continue
+            fact = facts.wb_fbo(api, ref, manifest.job)
+            if fact and fact.accepted:
+                check(isinstance(fact.destination, str) and fact.destination)
+                candidates[ref] = fact
+    if account.import_from:
+        boundary = facts.stamp(account.import_from)
+        candidates = {
+            ref: fact for ref, fact in candidates.items() if fact.accepted >= boundary
+        }
+    return link_supplies(account, candidates)
+
+
 def sync(account):
     api = Reader(account)
     verify_account(api)
     with transaction(False) as db:
         w = assigned(db, account)
-        jobs = [
-            (j["id"], j["mode"], j["ref"])
+        local = [
+            j
             for j in w.of("job").values()
             if j["market"] == account.market
             and j["shop"] == account.user
             and not j.get("parentJob")
+        ]
+        existing = {j["ref"]: j for j in local if j["mode"] == "fbs"}
+        reserved = {
+            j.get("externalRef", j["ref"])
+            for j in local
+            if j["mode"] == "fbo" and (not j.get("internal") or j.get("externalRef"))
+        }
+        pending = [
+            j["at"]
+            for j in local
+            if j.get("internal")
+            and not j.get("externalRef")
+            and j["state"] not in ("sent", "cancelled")
+        ]
+        jobs = [
+            (j["id"], j["mode"], j["ref"])
+            for j in local
+            if not j.get("internal")
+            and not j.get("discovered")
             and j["state"] != "cancelled"
             and (
                 j["state"] != "sent"
@@ -190,6 +303,15 @@ def sync(account):
             )
         ]
     counts = Counter()
+    try:
+        counts.update(discover_fbs(api, existing))
+    except INVALID:
+        counts["review"] += 1
+    if pending:
+        try:
+            counts.update(discover_fbo(api, reserved, min(pending)))
+        except INVALID:
+            counts["review"] += 1
     for key, mode, ref in jobs:
         try:
             if account.market == "Ozon":
@@ -205,15 +327,7 @@ def sync(account):
                 if fact is None
                 else record_fact(account, key, mode, ref, fact)
             )
-        except (
-            Problem,
-            ValueError,
-            TypeError,
-            KeyError,
-            OverflowError,
-            AttributeError,
-            RecursionError,
-        ):
+        except INVALID:
             review(account, key)
             result = "review"
         counts[result] += 1
@@ -226,6 +340,7 @@ def main():
         account = Account.model_validate(
             json.loads(path.read_bytes(), object_pairs_hook=unique_pairs)
         )
+        check(account.import_from)
         counts = sync(account)
     except Exception:
         sys.exit("Сверка приостановлена. Проверь подключение и лимиты площадки.")
