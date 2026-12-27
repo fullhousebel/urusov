@@ -284,19 +284,18 @@ def snapshot(w):
         ],
         rooms=rooms,
         messages=[m for m in w.of("message").values() if m["channel"] in channels],
-        users=sum(1 for p in w.people.values() if p["enabled"] and not p["temporary"]),
-        shipped=sum(
-            line["qty"]
-            for j in w.of("job").values()
-            if j["state"] == "sent"
-            for line in j["lines"]
-        ),
     )
     if w.lead:
         data.update(
             rates=[r for r in w.of("rate").values() if r["active"]],
             discounts=list(w.of("discount").values()),
             calculations=list(w.of("calculation").values()),
+            users=sum(
+                1 for p in w.people.values() if p["enabled"] and not p["temporary"]
+            ),
+            shipped=sum(
+                line["qty"] for j in jobs if j["state"] == "sent" for line in j["lines"]
+            ),
             picking=picking(jobs),
             journal=[
                 dict(r)

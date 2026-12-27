@@ -242,12 +242,16 @@ def run(origin, first):
         click(b, "Сохранить")
         b.get_by_text("свободно 18 шт", exact=False).wait_for()
         click(b, "Главная")
+        assert b.locator(".main-photo strong").inner_text() == "0 шт"
+        assert not b.get_by_text("Весь склад · все магазины").count()
         b.locator(".main-photo").click()
+        click(b, "Заказы ФБС")
         click(b, "Добавить заказ")
         fill(b, ref="заказ")
         b.locator("dialog input[type=number]").fill("6")
         click(b, "Записать заказ")
-        b.get_by_text("заказ · К сборке").wait_for()
+        b.get_by_text("заказ · Ожидает сдачи").wait_for()
+        assert not b.get_by_role("button", name="Сдача ФБС").count()
         a.reload()
         choose_market(a)
         a.locator(".finance-card").click()
@@ -256,14 +260,28 @@ def run(origin, first):
         click(a, "Сохранить ставку")
         a.get_by_text("Сборка за шт ·", exact=False).first.wait_for(state="attached")
         click(a, "Главная")
+        assert a.locator(".main-photo strong").inner_text() == "0 шт"
+        assert not a.locator(".order-card").count()
         a.locator(".main-photo").click()
-        for text in ["К сборке приступили", "В доставку", "Подтвердить сдачу ФБС"]:
-            click(a, text)
+        click(a, "Заказы ФБС")
+        click(a, "Сдача ФБС")
+        a.locator("dialog").get_by_text("6 шт", exact=True).wait_for()
+        click(a, "Закрыть")
+        click(a, "Сдача ФБС")
+        click(a, "Подтвердить сдачу ФБС")
+        a.locator("dialog").wait_for(state="hidden")
         a.locator("main small:visible").filter(
             has_text="Пока нет записей"
         ).first.wait_for()
         b.reload()
         choose_market(b)
+        assert b.locator(".main-photo strong").inner_text() == "6 шт"
+        b.locator(".main-photo").click()
+        b.locator("dialog[open]").get_by_text("Сегодня", exact=True).wait_for()
+        assert b.locator("dialog b").all_text_contents()[:3] == ["6 шт"] * 3
+        b.locator("dialog summary").click()
+        b.locator("dialog details").get_by_text("6 шт").wait_for()
+        click(b, "Закрыть")
         b.locator(".finance-card").filter(has_text="180").wait_for()
         b.locator(".finance-card").click()
         fill(b, amount=180)

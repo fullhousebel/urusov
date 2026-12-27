@@ -1,7 +1,5 @@
 const stages = {
-  ordered: 'К сборке',
   packing: 'В сборке',
-  delivery: 'В пути',
   pending: 'На рассмотрении',
   confirmed: 'Подтверждена',
   ready: 'Готова к отгрузке',
@@ -47,6 +45,9 @@ function newJob(mode, id) {
 }
 function jobCard(j) {
   const fbo = j.mode === 'fbo';
+  const status = fbo
+    ? stages[j.state]
+    : { sent: 'Отгружен', cancelled: 'Отменён' }[j.state] || 'Ожидает сдачи';
   const progress = (step, l, fields = '', build) =>
     op(l, 'progress', { key: j.id, step, expected: j.state }, fields, build);
   let controls = '';
@@ -67,18 +68,26 @@ function jobCard(j) {
           ? progress('approve_cancel', 'Подтвердить отмену') + progress('deny_cancel', 'Отклонить отмену')
           : '');
     else {
-      if (lead()) {
-        if (fbo)
-          controls += details(
-            'Дата отгрузки',
-            progress('plan', 'Назначить', input('planned', 'План', 'date', j.planned), (f) => f),
-          );
+      if (lead() && !fbo) {
+        controls += btn('Сдача ФБС', () =>
+          sheet(
+            'Сдача ФБС · ' + safe(j.ref),
+            pair(shop(j.shop), safe(j.market)) +
+              pair('Количество', fmt(sum(j.lines, (l) => l.qty)) + ' шт') +
+              '<p>Подтверди, только если площадка приняла товар. Склад спишет его с остатка и начислит стоимость сборки.</p>' +
+              progress('handover', 'Подтвердить сдачу ФБС'),
+          ),
+        );
+      }
+      if (lead() && fbo) {
+        controls += details(
+          'Дата отгрузки',
+          progress('plan', 'Назначить', input('planned', 'План', 'date', j.planned), (f) => f),
+        );
         const label = {
-          ordered: 'К сборке приступили',
           pending: 'Подтвердить',
           confirmed: 'Начать сборку',
-          packing: fbo ? 'Готова к отгрузке' : 'В доставку',
-          delivery: 'Подтвердить сдачу ФБС',
+          packing: 'Готова к отгрузке',
           ready: 'Подтвердить сдачу ФБО',
         }[j.state];
         controls +=
@@ -108,7 +117,7 @@ function jobCard(j) {
     '<b>' +
       safe(j.ref) +
       ' · ' +
-      stages[j.state] +
+      status +
       '</b><small>' +
       shop(j.shop) +
       ' · ' +
@@ -163,6 +172,9 @@ function shipments(mode) {
         details('История', list(rows.filter(done), jobCard)),
     )
   );
+}
+function returnsLink() {
+  return row('go:returns', 'RotateCcw', 'Возвраты', lead() ? 'Приём и история' : 'История возвратов');
 }
 function returnsScreen() {
   const forms = lead()

@@ -332,13 +332,13 @@ class Stock(Base):
             self.assertEqual(results.count(False), 1)
             self.assertEqual(sum(p["physical"] for p in self.view()["positions"]), 500)
 
-    def order(self, p, n, **args):
+    def order(self, p, n, ref="123", **args):
         return self.call(
             "shipment",
             self.a,
             shop=self.a,
             mode="fbs",
-            ref="123",
+            ref=ref,
             market=O,
             lines=[dict(position=p, qty=n)],
             **args,
@@ -362,9 +362,39 @@ class Stock(Base):
             self.call("returned", **ret)
         self.assertEqual(self.free(), 2)
         self.assertEqual(self.view()["shipped"], 100)
+        seller = self.view(self.a)
+        self.assertNotIn("shipped", seller)
+        self.assertNotIn("users", seller)
+        self.assertEqual(seller["jobs"][0]["sent"], 1796112000)
         self.assertEqual(self.view()["owners"][0]["net"], 98)
         inv = self.view()["jobs"][0]["invoice"]
         self.assertEqual((inv["total"], inv["due"]), (300000, "2027-01-01"))
+
+    def test_fbs_handover(self):
+        p = self.receive()
+        self.allocate(p, 30)
+        self.call("tariff", service="unit", price=3000)
+        for stage in ("ordered", "packing", "delivery"):
+            key = self.order(p, 10, ref=stage)
+            for previous in ["ordered", "packing", "delivery"]:
+                if previous == stage:
+                    break
+                self.call("progress", key=key, expected=previous, step="next")
+            args = dict(key=key, expected=stage, step="handover")
+            with self.assertRaises(Problem):
+                self.call("progress", self.a, **args)
+            with self.assertRaises(Problem):
+                self.call("progress", **args, boxes=1)
+            self.call("progress", **args)
+            with self.assertRaises(Problem):
+                self.call("progress", **args)
+            with self.assertRaises(Problem):
+                self.call("progress", key=key, expected="sent", step="handover")
+        state = self.view()
+        self.assertEqual(state["shipped"], 30)
+        self.assertFalse(state["picking"])
+        self.assertEqual(sum(j["invoice"]["total"] for j in state["jobs"]), 90000)
+        self.assertEqual(self.free(), 70)
 
     def test_fbo(self):
         p, q = self.receive(), self.receive()
@@ -377,6 +407,8 @@ class Stock(Base):
             destination="Склад",
         )
         key = self.call("shipment", self.a, ref="1", **args)
+        with self.assertRaises(Problem):
+            self.call("progress", key=key, expected="pending", step="handover")
         self.assertEqual(self.free(), 80)
         self.call(
             "progress", self.a, key=key, step="request_cancel", expected="pending"

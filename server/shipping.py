@@ -136,7 +136,13 @@ def progress(
     key: Id,
     expected: str,
     step: Literal[
-        "next", "plan", "request_cancel", "approve_cancel", "deny_cancel", "cancel"
+        "next",
+        "handover",
+        "plan",
+        "request_cancel",
+        "approve_cancel",
+        "deny_cancel",
+        "cancel",
     ],
     planned: Day | None = None,
     boxes: Count = 0,
@@ -175,9 +181,15 @@ def progress(
         day(planned)
         j["planned"] = planned
     else:
-        require(w.lead and step == "next")
+        require(w.lead)
         stages = STAGES[j["mode"]]
-        j["state"] = stages[stages.index(expected) + 1]
+        if step == "handover":
+            require(not fbo)
+            conflict(expected in stages[:-1])
+            j["state"] = "sent"
+        else:
+            require(step == "next")
+            j["state"] = stages[stages.index(expected) + 1]
         if j["state"] == "sent":
             check(
                 (boxes > 0 if fbo else boxes == 0),

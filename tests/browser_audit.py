@@ -138,6 +138,43 @@ def audit(origin, _first):
         page.locator(".market-context").click()
         choose_market(page)
         sweep(page, "Ozon")
+        assert page.evaluate(
+            """() => {
+                const sent = (iso, qty, overrides = {}) => ({
+                    mode:'fbs', state:'sent', market:'Ozon', shop:'one',
+                    sent:Date.parse(iso)/1000, lines:[{qty}], ...overrides
+                });
+                const now = '2027-01-01T21:00:00Z';
+                const jobs = [
+                    sent(now, 1, {lateCancel:true, lines:[{qty:3, returned:1}, {qty:2}]}),
+                    sent('2027-01-01T20:59:59Z', 2),
+                    sent('2026-12-27T21:00:00Z', 4),
+                    sent('2026-12-27T20:59:59Z', 8),
+                    sent(now, 16, {market:'Wildberries'}),
+                    sent(now, 32, {shop:'two'}),
+                    sent(now, 64, {mode:'fbo'}),
+                    sent(now, 128, {state:'cancelled'}),
+                    sent(now, 256, {state:'delivery'}),
+                    sent(now, 512, {sent:null}),
+                ];
+                const all = fbsSummary(jobs.filter(selected), '2027-01-02');
+                const original = scope;
+                scope = 'one';
+                const single = fbsSummary(jobs.filter(selected), '2027-01-02');
+                scope = original;
+                return [all.today, single.today, single.week, single.month, single.days];
+            }"""
+        ) == [
+            37,
+            5,
+            11,
+            7,
+            {"2027-01-02": 5, "2027-01-01": 2, "2026-12-28": 4, "2026-12-27": 8},
+        ]
+        page.locator(".main-photo").click()
+        page.locator("dialog summary").click()
+        sweep(page, "FBS report", modal=True, last='dialog [data-act="go:orders"]')
+        click("Закрыть")
         # Exercise the real card and dialog with long, synthetic display strings.
         page.set_viewport_size(dict(width=320, height=568))
         amount = page.locator(".finance-card strong")

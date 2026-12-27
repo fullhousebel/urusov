@@ -20,52 +20,79 @@ function nav() {
     '</nav>'
   );
 }
-function home() {
-  const fbs = data.jobs.filter((j) => selected(j) && j.mode === 'fbs');
-  const today = sum(
-    fbs.filter((j) => j.sent && new Date((j.sent + 10800) * 1000).toISOString().slice(0, 10) === data.today),
-    (j) => sum(j.lines, (l) => l.qty),
+function fbsSummary(jobs, today) {
+  // Use Moscow dates even when the phone is in another time zone.
+  const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' });
+  const monday = new Date(today + 'T00:00:00Z');
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  const weekStart = monday.toISOString().slice(0, 10);
+  const monthStart = today.slice(0, 7) + '-01';
+  const days = {};
+  let week = 0,
+    month = 0;
+  for (const j of jobs) {
+    if (j.mode !== 'fbs' || j.state !== 'sent' || !j.sent) continue;
+    const date = day.format(j.sent * 1000);
+    if (date > today) continue;
+    const qty = sum(j.lines, (l) => l.qty);
+    days[date] = (days[date] || 0) + qty;
+    if (date >= weekStart) week += qty;
+    if (date >= monthStart) month += qty;
+  }
+  return { today: days[today] || 0, week, month, days };
+}
+const selectedFbs = () => fbsSummary(data.jobs.filter(selected), data.today);
+async function fbsDetails() {
+  // A handover or the start of a new day may have changed the totals.
+  await refresh();
+  if (!market || page !== 'home') return;
+  const report = selectedFbs();
+  const count = (label, qty) => pair(label, fmt(qty) + ' шт');
+  sheet(
+    'Отгружено ФБС',
+    '<small>' + safe(market) + (scope ? ' · ' + shop(scope) : '') + '</small>' +
+      card(
+        count('Сегодня', report.today) +
+          count('С понедельника', report.week) +
+          count('С начала месяца', report.month),
+      ) +
+      details(
+        'По дням',
+        list(
+          Object.keys(report.days).sort().reverse(),
+          (date) => count(date.split('-').reverse().join('.'), report.days[date]),
+          'Сдач пока нет',
+        ),
+      ) +
+      '<small>Только сдачи, подтверждённые складом. Время московское.</small>' +
+      cta('go:orders', 'Заказы ФБС'),
   );
-  const photos = action(
-    'go:orders',
-    '<span class="hero-caption"><small>Сегодня передано в доставку по ФБС</small><strong>' +
-      fmt(today) +
-      ' шт</strong>' +
-      icon('ArrowUpRight', 18) +
-      '</span>',
+}
+function home() {
+  const photo = action(
+    bind(fbsDetails),
+    '<span class="hero-caption"><span>Сегодня отгружено ФБС</span><strong>' +
+      fmt(selectedFbs().today) +
+      ' шт</strong></span>' +
+      icon('ArrowUpRight', 18),
     'work-photo main-photo',
   );
   const money = data.statements.filter((s) => selected(s) && s.month === data.today.slice(0, 7));
   const moneyCard = action(
     'go:money',
-    '<span>' +
+    tile('HandCoins') +
+      '<span class="finance-label"><b>' +
       (lead() ? 'К получению' : 'К оплате') +
-      '</span><strong>' +
+      '</b><small>За услуги склада</small></span><strong>' +
       rub(sum(money, (s) => (lead() && !scope ? Math.max(s.closing, 0) : s.closing))) +
-      '</strong><small>За услуги склада</small>' +
+      '</strong>' +
       arrow,
-    'work-card finance-card',
+    'finance-card',
   );
-  const ordersCard =
-    '<section class="work-card order-card"><h2>ФБС</h2>' +
-    [
-      ['ordered', 'К сборке'],
-      ['packing', 'В сборке'],
-      ['delivery', 'В пути'],
-    ]
-      .map(([key, label]) =>
-        action(
-          'go:orders',
-          '<span>' + label + '</span><b>' + fbs.filter((j) => j.state === key).length + '</b>' + arrow,
-          'fbs-shortcut',
-        ),
-      )
-      .join('') +
-    '</section>';
   return (
     title('Главная') +
     installBanner() +
-    (market ? photos + '<div class="work-grid">' + moneyCard + ordersCard + '</div>' : '') +
+    (market ? photo + moneyCard : '') +
     '<div class="work-stack">' +
     panel(
       row(
@@ -83,13 +110,21 @@ function home() {
           'go:requests',
           'Package',
           'Запросы и передачи',
-          'К подтверждению · ' +
-            data.transfers.filter((t) => ['pending', 'requested'].includes(t.state)).length,
+          'Ожидают ответа · ' +
+            visibleTransfers().filter((t) => ['pending', 'requested'].includes(t.state)).length,
         ) +
-        row('go:returns', 'RotateCcw', 'Возвраты', 'Принято на склад') +
+        returnsLink() +
         row('go:users', 'Users', 'Пользователи', lead() ? 'Магазины и разрешения' : 'Коллеги'),
     ) +
-    card(pair('Активные кабинеты', data.users) + pair('Всего отгружено', fmt(data.shipped) + ' шт')) +
+    (lead()
+      ? details(
+          'Весь склад · все магазины',
+          card(
+            pair('Активные кабинеты', data.users) +
+              pair('ФБС и ФБО за всё время', fmt(data.shipped) + ' шт'),
+          ),
+        )
+      : '') +
     '</div>'
   );
 }

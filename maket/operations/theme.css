@@ -18,8 +18,6 @@
  --navy:#101c2d;
  --cash-bg:#244b44;
  --cash-ink:#f3fff8;
- --orders-bg:#eee1cf;
- --orders-ink:#30271e;
 }
 :root[data-operations][data-tone] .cta:not(.light) {
  box-shadow:inset 0 0 0 1px #ffffff25;

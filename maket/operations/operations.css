@@ -23,34 +23,32 @@ nav [data-act="go:factory"] svg {transform:scaleX(-1)}
  position:relative;display:block;overflow:hidden;width:100%;margin:0 0 12px;border-radius:16px;
  background:#213043 center / cover no-repeat;
 }
-.main-photo {aspect-ratio:2.48/1;background-image:url(../photo-review/fbs-m025.webp)}
-.hero-caption {
- position:absolute;display:flex;align-items:center;gap:9px;inset:auto 0 0;
- padding:13px 10px 9px;color:white;background:linear-gradient(transparent,#0b172bde 42%);
+.main-photo {
+ aspect-ratio:2.48/1;min-height:110px;text-align:left;color:#fff;
+ background-image:linear-gradient(115deg,#061428ed 0%,#091830b0 32%,#0b182a0d 72%),url(../photo-review/fbs-m025.webp);
 }
-.hero-caption small {flex:1;min-width:0;color:white;font-size:12px}
-.hero-caption strong {white-space:nowrap;font-size:clamp(14px,4.1vw,20px)}
-.hero-caption svg {width:15px;flex:none}
-.work-grid {display:grid;grid-template-columns: minmax(0,.82fr) minmax(0,1.18fr);gap:8px;margin:0 0 10px}
-.work-card {min-width:0;padding:11px 10px;border-radius:13px;text-align:left}
-.work-card h2 {margin:0 0 4px;font-size:17px}
-.finance-card {position:relative;display:flex;flex-direction:column;justify-content:center;gap:4px;background:var(--cash-bg);color:var(--cash-ink)}
-.finance-card strong {font-size:clamp(17px,5vw,25px);overflow-wrap:anywhere}
-.finance-card>svg {position:absolute;top:7px;right:6px;max-width:14px}
-.finance-card small {font-size:11px;color:#e1f4eb}
-.order-card {background:var(--orders-bg);color:var(--orders-ink)}
-.fbs-shortcut {min-height:44px;width:100%;display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:11px;border-top:1px solid #76655044}
-.fbs-shortcut b {text-align:right}
-.fbs-shortcut svg {width:10px;flex:none}
+.hero-caption {position:absolute;inset:15px 48px auto 16px;display:grid;gap:4px;text-shadow:0 1px 5px #06142688}
+.hero-caption span {font-size:clamp(14px,3.8vw,16px);font-weight:600}
+.hero-caption strong {font-size:clamp(25px,6.8vw,34px);line-height:1.15;overflow-wrap:anywhere}
+.main-photo>svg {position:absolute;top:11px;right:11px;padding:5px;width:28px;height:28px;border-radius:50%;background:#08152899}
+.finance-card {
+ display:grid;grid-template-columns:auto 1fr auto auto;gap:10px;align-items:center;width:100%;text-align:left;
+ border:1px solid #9de9d733;border-radius:15px;padding:13px;
+ background:linear-gradient(110deg,#1d5149,var(--cash-bg));color:var(--cash-ink);
+}
+.finance-card .tile {color:#b4f1d7;background:#8feac31c}
+.finance-label {display:grid;gap:3px;font-size:15px}
+.finance-card small {font-size:12px;color:#c5e5db}
+.finance-card strong {min-width:0;font-size:clamp(19px,5vw,25px);text-align:right;overflow-wrap:anywhere}
+.finance-card>svg {color:#c5e5db}
 .work-stack {display:flex;flex-direction:column;gap:7px;margin:9px 0}
 @media(min-width:575px){
  .brand-bar,.work-context {padding-inline:19px}
- .fbs-shortcut {font-size:13px}
 }
 @media(max-width:365px){
  .context-button {padding-inline:6px}
  .context-store {padding-inline:4px}
- .work-card {padding-inline:8px}
+ .finance-card {padding-inline:10px;gap:7px}
 }
 /* The public page shares the green canvas with activation and the hub. */
 :root[data-tone][data-operations]:has(.entry-public) {
@@ -116,6 +114,8 @@ nav [data-act="go:factory"] svg {transform:scaleX(-1)}
 
 /* Marketplace selection: one recognizable mark per tile, no duplicate branding. */
 .market-mark {width:48px;height:48px;display:block;border-radius:10px;object-fit:contain;flex:none}
+/* The source WB mark has opaque corners under the rounded artwork. */
+.market-mark[src$="wb-mark.png"] {clip-path:inset(2% round 25%)}
 .market-context {padding:5px 8px;gap:7px}
 .market-context .market-mark {width:33px;height:33px;border-radius:7px}
 .hub-intro {color:var(--sub);font-size:14px;line-height:1.55;max-width:440px;margin:-3px 0 24px}

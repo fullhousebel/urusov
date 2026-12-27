@@ -158,7 +158,7 @@ function stockScreen() {
       panel(
         row('go:requests', 'Package', 'Запросы и передачи', 'История и подтверждения') +
           row('go:report', 'ClipboardList', 'Мои партии', 'Движение товара') +
-          row('go:returns', 'RotateCcw', 'Возвраты', 'Принято на склад'),
+          returnsLink(),
       ) +
         (!lead() && market ? btn('Запросить товар', () => ask()) : '') +
         list(rows, (p) =>
@@ -247,14 +247,15 @@ function transferCard(t) {
       controls,
   );
 }
+function visibleTransfers() {
+  return data.transfers.filter(
+    (t) =>
+      (!market || t.market === market || t.owner === me().id) &&
+      (!scope || [t.owner, t.recipient].includes(scope)),
+  );
+}
 function transfers() {
-  const rows = data.transfers
-    .filter(
-      (t) =>
-        (!market || t.market === market || t.owner === me().id) &&
-        (!scope || [t.owner, t.recipient].includes(scope)),
-    )
-    .reverse();
+  const rows = visibleTransfers().reverse();
   const closed = (t) => !['pending', 'requested', 'accepted'].includes(t.state);
   return (
     title('Запросы и передачи') +
