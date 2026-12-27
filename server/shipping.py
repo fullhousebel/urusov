@@ -4,7 +4,6 @@ from pydantic import Field
 
 from .accounts import Market
 from .core import Count, Day, Id, Qty, Text, Work, action, check, conflict, day, require
-from .finance import invoice
 from .stock import Strict, balance, item, own
 
 
@@ -125,8 +124,8 @@ def shipment(
 
 
 STAGES = {
-    "fbs": ["ordered", "packing", "delivery", "sent"],
-    "fbo": ["pending", "confirmed", "packing", "ready", "sent"],
+    "fbs": ["ordered", "packing", "delivery"],
+    "fbo": ["pending", "confirmed", "packing", "ready"],
 }
 
 
@@ -137,7 +136,6 @@ def progress(
     expected: str,
     step: Literal[
         "next",
-        "handover",
         "plan",
         "request_cancel",
         "approve_cancel",
@@ -145,8 +143,6 @@ def progress(
         "cancel",
     ],
     planned: Day | None = None,
-    boxes: Count = 0,
-    box: Text | None = None,
     relist: bool = False,
 ):
     j = w.get("job", key)
@@ -155,7 +151,12 @@ def progress(
     conflict(j["state"] == expected and expected != "cancelled")
     check(not relist or step == "cancel")
     if expected == "sent":
-        conflict(not fbo and step == "cancel" and "lateCancel" not in j)
+        conflict(
+            not fbo
+            and step == "cancel"
+            and "lateCancel" not in j
+            and "cancelSeen" not in j
+        )
         j["lateCancel"] = w.now
     elif j["cancellation"]:
         require(w.lead)
@@ -183,25 +184,10 @@ def progress(
     else:
         require(w.lead)
         stages = STAGES[j["mode"]]
-        if step == "handover":
-            require(not fbo)
-            conflict(expected in stages[:-1])
-            j["state"] = "sent"
-        else:
-            require(step == "next")
-            j["state"] = stages[stages.index(expected) + 1]
-        if j["state"] == "sent":
-            check(
-                (boxes > 0 if fbo else boxes == 0),
-                "Укажи фактическое количество коробов ФБО",
-            )
-            j.update(
-                sent=w.now, boxes=boxes, box=box, invoice=invoice(w, j, boxes, box)
-            )
-            for line in j["lines"]:
-                p = w.get("position", line["position"])
-                p["physical"] -= line["qty"]
-                balance(w, p)
+        # Warehouse preparation can never post stock movements or invoices.
+        require(step == "next")
+        conflict(expected in stages[:-1], "Ожидаем фактическую приёмку площадки")
+        j["state"] = stages[stages.index(expected) + 1]
     j["history"].append(dict(step=step, by=w.me, at=w.now, state=j["state"]))
     return key
 

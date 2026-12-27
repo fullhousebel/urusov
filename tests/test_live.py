@@ -16,6 +16,7 @@ from server.documents import publish
 from server.views import snapshot
 from server.web import ASSETS, app, command
 from tests.legal_fixture import accept, bundle
+from tests.sync_fixture import accept_job
 
 URL = "https://warehouse.invalid"
 O, Z = MARKETS
@@ -185,12 +186,12 @@ class Stock(Base):
         super().setUp()
         self.a, self.b, self.c = self.member(), self.member(), self.member()
 
-    def receive(self, n=100, planned=None):
+    def receive(self, n=100, planned=None, item=ITEM):
         batch = self.call(
             "intake",
             owner=self.a,
             date="2026-11-30",
-            lines=[dict(ITEM, pieces=planned or n, boxes=5)],
+            lines=[dict(item, pieces=planned or n, boxes=5)],
         )
         self.call("advance", step="receive", key=batch, actual=[n], note="пересчёт")
         return self.view(self.a)["positions"][-1]["id"]
@@ -353,8 +354,10 @@ class Stock(Base):
             self.call("progress", key=key, step="next", expected=state)
         with self.assertRaises(Problem):
             self.call("progress", key=key, step="next", expected="delivery")
-        self.call("tariff", service="unit", price=3000)
-        self.call("progress", key=key, step="next", expected="delivery", now=1796112000)
+        with self.assertRaises(Problem):
+            accept_job(key, 1796112000)
+        self.call("tariff", service="unit", price=3000, now=1796111900)
+        accept_job(key, 1796112000)
         self.call("progress", key=key, step="cancel", expected="sent")
         ret = dict(key=key, index=0, qty=2, reference="r", usable=True)
         self.call("returned", **ret)
@@ -385,7 +388,9 @@ class Stock(Base):
                 self.call("progress", self.a, **args)
             with self.assertRaises(Problem):
                 self.call("progress", **args, boxes=1)
-            self.call("progress", **args)
+            with self.assertRaises(Problem):
+                self.call("progress", **args)
+            self.assertEqual(accept_job(key), "accepted")
             with self.assertRaises(Problem):
                 self.call("progress", **args)
             with self.assertRaises(Problem):
@@ -397,7 +402,7 @@ class Stock(Base):
         self.assertEqual(self.free(), 70)
 
     def test_fbo(self):
-        p, q = self.receive(), self.receive()
+        p, q = self.receive(), self.receive(item=dict(ITEM, size="45"))
         self.allocate(p, 20, "held")
         args = dict(
             market=O,
@@ -430,14 +435,11 @@ class Stock(Base):
                 self.call("tariff", service="box", shop=self.a, price=10000)
                 self.call("discount", shop=self.a, market=O, unit=50, box=50)
             key = self.call("shipment", self.a, ref=str(i + 2), **args)
-            for step in ["pending", "confirmed", "packing", "ready"]:
-                self.call(
-                    "progress",
-                    key=key,
-                    step="next",
-                    expected=step,
-                    boxes=int(step == "ready"),
-                )
+            for step in ["pending", "confirmed", "packing"]:
+                self.call("progress", key=key, step="next", expected=step)
+            with self.assertRaises(Problem):
+                self.call("progress", key=key, step="next", expected="ready")
+            accept_job(key)
             with self.assertRaises(Problem):
                 self.call(
                     "progress", self.a, key=key, step="request_cancel", expected="sent"
@@ -449,10 +451,9 @@ class Stock(Base):
     def test_payment(self):
         p = self.receive(460)
         self.allocate(p, 460)
-        self.call("tariff", service="unit", price=3000)
-        key = self.order(p, 460)
-        for step in ["ordered", "packing", "delivery"]:
-            self.call("progress", key=key, step="next", expected=step, now=1796112000)
+        self.call("tariff", service="unit", price=3000, now=1796111900)
+        key = self.order(p, 460, now=1796111950)
+        accept_job(key, 1796112000)
 
         def bill(now=1796112000):
             return [

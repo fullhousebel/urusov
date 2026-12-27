@@ -18,7 +18,7 @@ function newJob(mode, id) {
       fbo ? 'Подать заявку' : 'Записать заказ',
       'shipment',
       { market, mode, shop: id },
-      input('ref', fbo ? 'Номер заявки' : 'Номер заказа') +
+      input('ref', market === 'Ozon' ? (fbo ? 'ID заявки Ozon' : 'Номер отправления Ozon') : (fbo ? 'ID поставки WB' : 'ID задания WB')) +
         (fbo ? input('destination', 'Направление') : '') +
         rows
           .map((p) =>
@@ -53,11 +53,11 @@ function jobCard(j) {
   let controls = '';
   if (j.state === 'sent') {
     controls =
-      pair('Сдано', dateTime(j.sent)) +
+      pair(j.source === 'api' ? 'Принято площадкой' : 'Сдано', dateTime(j.sent)) +
       pair('Услуги', rub(j.invoice.total)) +
       pair(fbo ? 'Оплата сразу' : 'Рекомендуемая оплата', j.invoice.due);
     if (!fbo)
-      controls += j.lateCancel
+      controls += j.lateCancel || j.cancelSeen
         ? '<small>Отмена после сдачи. Услуги сохранены.</small>'
         : details('Отмена после сдачи', progress('cancel', 'Отметить отмену без сторно'));
   } else if (j.state !== 'cancelled') {
@@ -68,17 +68,6 @@ function jobCard(j) {
           ? progress('approve_cancel', 'Подтвердить отмену') + progress('deny_cancel', 'Отклонить отмену')
           : '');
     else {
-      if (lead() && !fbo) {
-        controls += btn('Сдача ФБС', () =>
-          sheet(
-            'Сдача ФБС · ' + safe(j.ref),
-            pair(shop(j.shop), safe(j.market)) +
-              pair('Количество', fmt(sum(j.lines, (l) => l.qty)) + ' шт') +
-              '<p>Подтверди, только если площадка приняла товар. Склад спишет его с остатка и начислит стоимость сборки.</p>' +
-              progress('handover', 'Подтвердить сдачу ФБС'),
-          ),
-        );
-      }
       if (lead() && fbo) {
         controls += details(
           'Дата отгрузки',
@@ -88,17 +77,8 @@ function jobCard(j) {
           pending: 'Подтвердить',
           confirmed: 'Начать сборку',
           packing: 'Готова к отгрузке',
-          ready: 'Подтвердить сдачу ФБО',
         }[j.state];
-        controls +=
-          j.state === 'ready'
-            ? progress(
-                'next',
-                label,
-                num('boxes', 'Фактически сдано коробов') + input('box', 'Тип короба', 'text', '', true),
-                (f) => ({ boxes: +f.boxes, box: f.box || null }),
-              )
-            : progress('next', label);
+        if (label) controls += progress('next', label);
       }
       if (!lead() && fbo) controls += progress('request_cancel', 'Запросить отмену');
       if (!fbo)
@@ -125,6 +105,13 @@ function jobCard(j) {
       '</small>' +
       (fbo ? pair('Направление', safe(j.destination)) + pair('План', j.planned || '—') : '') +
       j.lines.map((l) => pair(positionLabel(l), l.qty + ' шт')).join('') +
+      (j.partial && j.state !== 'cancelled'
+        ? '<small>Частичная приёмка. Сданные позиции в истории. Остаток зарезервирован до сверки.</small>'
+        : j.state !== 'sent' && j.state !== 'cancelled'
+          ? j.review
+            ? '<small>Нужна сверка с площадкой. Списаний и начислений нет.</small>'
+            : '<small>Ожидаем данные площадки. Без факта приёмки списаний и начислений нет.</small>'
+          : '') +
       controls,
   );
 }

@@ -63,10 +63,10 @@ def discount(w: Work, shop: Id, market: Market, unit: Percent, box: Percent):
     return w.new("discount", shop=shop, market=market, unit=unit, box=box)
 
 
-def price(w, job, lines, service, n, discount, box=None):
+def price(rates, job, lines, service, n, discount, box=None):
     candidates = []
-    for r in w.of("rate").values():
-        if not r["active"] or r["service"] != service:
+    for r in rates:
+        if r["price"] is None or r["service"] != service:
             continue
         for line in lines:
             values = dict(
@@ -98,19 +98,32 @@ def price(w, job, lines, service, n, discount, box=None):
     )
 
 
-def invoice(w, job, boxes, box):
+def invoice(w, job, boxes, box, accepted):
+    # Tariff revisions (including removal via price=None) are append-only.
+    # Row order breaks ties between edits within a single second.
+    rates = {}
+    for rate in w.of("rate").values():
+        if rate["at"] <= accepted:
+            rates[rate["service"], tuple(sorted(rate["scope"].items()))] = rate
+
     d = {"unit": 0, "box": 0}
     for x in w.of("discount").values():
-        if (x["shop"], x["market"]) == (job["shop"], job["market"]):
+        if x["at"] <= accepted and (x["shop"], x["market"]) == (
+            job["shop"],
+            job["market"],
+        ):
             d = x
     services = [
-        price(w, job, [line], "unit", line["qty"], d["unit"]) for line in job["lines"]
+        price(rates.values(), job, [line], "unit", line["qty"], d["unit"])
+        for line in job["lines"]
     ]
     delivery = (
-        price(w, job, job["lines"], "box", boxes, d["box"], box) if boxes else None
+        price(rates.values(), job, job["lines"], "box", boxes, d["box"], box)
+        if boxes
+        else None
     )
     total = sum(s["total"] for s in services) + (delivery["total"] if delivery else 0)
-    actual = when(w.now).date()
+    actual = when(accepted).date()
     due = (
         actual
         if delivery

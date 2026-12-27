@@ -17,6 +17,7 @@ from server.documents import publish
 from tests.legal_fixture import bundle
 from tests.mobile import mobile
 from tests.navigation import choose_market
+from tests.sync_fixture import mock_browser_sync
 
 
 def public_entry(browser, origin):
@@ -247,10 +248,10 @@ def run(origin, first):
         b.locator(".main-photo").click()
         click(b, "Заказы ФБС")
         click(b, "Добавить заказ")
-        fill(b, ref="заказ")
+        fill(b, ref="100-20-1")
         b.locator("dialog input[type=number]").fill("6")
         click(b, "Записать заказ")
-        b.get_by_text("заказ · Ожидает сдачи").wait_for()
+        b.get_by_text("100-20-1 · Ожидает сдачи").wait_for()
         assert not b.get_by_role("button", name="Сдача ФБС").count()
         a.reload()
         choose_market(a)
@@ -264,15 +265,12 @@ def run(origin, first):
         assert not a.locator(".order-card").count()
         a.locator(".main-photo").click()
         click(a, "Заказы ФБС")
-        click(a, "Сдача ФБС")
-        a.locator("dialog").get_by_text("6 шт", exact=True).wait_for()
-        click(a, "Закрыть")
-        click(a, "Сдача ФБС")
-        click(a, "Подтвердить сдачу ФБС")
-        a.locator("dialog").wait_for(state="hidden")
-        a.locator("main small:visible").filter(
-            has_text="Пока нет записей"
-        ).first.wait_for()
+        a.get_by_text("100-20-1 · Ожидает сдачи").wait_for()
+        assert not a.get_by_role("button", name="Сдача ФБС").count()
+        mock_browser_sync()
+        a.reload()
+        choose_market(a)
+        assert a.locator(".main-photo strong").inner_text() == "6 шт"
         b.reload()
         choose_market(b)
         assert b.locator(".main-photo strong").inner_text() == "6 шт"

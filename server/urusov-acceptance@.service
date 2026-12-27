@@ -1,0 +1,19 @@
+[Unit]
+Description=URUSOV read-only acceptance sync for %i
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=urusov
+WorkingDirectory=/opt/urusov/current
+EnvironmentFile=/etc/urusov/web.env
+LoadCredentialEncrypted=account:/etc/urusov/acceptance/%i.cred
+ExecStart=/opt/urusov/venv/bin/python -B -m server.market_sync
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/urusov
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LimitCORE=0
