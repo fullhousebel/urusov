@@ -1,34 +1,34 @@
 """Read-only proof of a release check. Install from a separately reviewed tree."""
 
-import http.client
 import json
 import re
 import sys
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 REPO = "fullhousebel/urusov"
 WORKFLOW = ".github/workflows/release-checks.yml"
 BRANCH = "release/published"
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
 def get(path):
-    client = http.client.HTTPSConnection("api.github.com", timeout=12)
-    try:
-        client.request(
-            "GET",
-            f"/repos/{REPO}/actions/{path}",
-            headers={
-                "User-Agent": "urusov-release-verifier",
-                "Accept": "application/vnd.github+json",
-            },
-        )
-        result = client.getresponse()
+    req = Request(
+        f"https://api.github.com/repos/{REPO}/actions/{path}",
+        headers={
+            "User-Agent": "urusov-release-verifier",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    with build_opener(NoRedirect).open(req, timeout=12) as result:
         if result.status != 200:
             raise ValueError("unavailable GitHub evidence")
         return json.loads(result.read(2_000_000))
-    finally:
-        client.close()
 
 
 def passed(entry):

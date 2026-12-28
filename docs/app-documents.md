@@ -67,6 +67,8 @@ URUSOV_MOBILE_LEAD=1 CHROMIUM=/usr/bin/chromium python3 -m tests.browser
 
 ## Миграция существующей базы после разрешения на выпуск
 
+Сначала выполнить [условия обязательной проверки](checks.md). До перемещения release/published старый автоматический обновлятор должен быть приостановлен. В блоке ниже нужен установленный из проверенного комплекта скрипт допуска. Ошибка GitHub не разрешает продолжать вручную.
+
 Команды ниже для штатного размещения Рег.облака. Запускать в одном Bash из корня проверенного кандидата в `/opt/urusov/releases/<SHA>`. Сначала убедиться, что именно этот выпуск разрешён. Пока открыт доступ к старой версии, никаких изменений в базе не делать. Закрыть внешний доступ на время работ. Сохранить старый путь и версию конфигурации прокси для отката.
 
 ```bash
@@ -103,6 +105,8 @@ test -s "$db"
 test -s "$pack"
 app=(runuser -u urusov -- env "URUSOV_DB=$db" /opt/urusov/venv/bin/python -B)
 "${app[@]}" -m server check-documents "$pack"
+cmp -s deploy/verify_release.py /usr/local/sbin/urusov-verify-release
+runuser -u urusov-check -- /usr/bin/python3 -I /usr/local/sbin/urusov-verify-release "$sha"
 systemctl stop urusov.service
 /usr/local/sbin/urusov-backup-before-update
 ```

@@ -7,6 +7,10 @@ cd /opt/urusov/current
 systemctl is-active --quiet urusov.service
 test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: ffurusov.ru' http://127.0.0.1:8090/api/state)" = 401
 release=$(git rev-parse HEAD)
+changes=$(git status --porcelain --ignored)
+test -z "$changes"
+cmp -s deploy/verify_release.py /usr/local/sbin/urusov-verify-release
+runuser -u urusov-check -- /usr/bin/python3 -I /usr/local/sbin/urusov-verify-release "$release"
 candidate=$(mktemp /etc/caddy/urusov-live.XXXXXX)
 trap 'rm -f "$candidate"' EXIT
 cat > "$candidate" <<EOF
