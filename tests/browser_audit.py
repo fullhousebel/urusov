@@ -267,12 +267,14 @@ def audit(origin, _first):
         page.locator("summary").filter(has_text="История уточнений ФБС").click()
         page.get_by_text("Согласование №17", exact=True).first.wait_for()
         sweep(page, "Price history")
-        click("Главная")
+        # Save before navigating. The user's click must load the new evidence
+        # itself, without a second refresh racing the navigation response.
         now = int(time.time())
         coverage = Coverage(account, "fbs", now - WINDOW, now)
         coverage.problems["100-20-1"] = "changed"
         assert coverage.save()
-        page.evaluate("() => refresh()")
+        click("Главная")
+        page.get_by_role("heading", name="Главная", exact=True).wait_for()
         page.locator(".main-photo").click()
         page.locator("dialog summary").filter(has_text="Требуют сверки").click()
         assert "Площадка изменила данные сдачи" in page.locator("dialog").inner_text()
