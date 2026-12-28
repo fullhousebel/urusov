@@ -22,6 +22,7 @@ from .core import (
     require,
     when,
 )
+from .market_coverage import source_problem
 
 Service = Literal["unit", "box"]
 Percent = Annotated[int, Field(ge=0, le=100)]
@@ -162,6 +163,7 @@ def pricing_review(w, r):
         and r["accepted"]
         and "tariff" in r.get("issues", ())
         and r.get("items")
+        and not source_problem(w, r)
         and not r.get("mappingBlocked")
         and not r.get("decision")
         and [line["qty"] for line in r["items"]] == [qty for _, qty in r["quantities"]]

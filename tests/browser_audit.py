@@ -7,6 +7,7 @@ from playwright.sync_api import sync_playwright
 
 from server import accounts, core, documents
 from server.acceptance import Fact, import_fbs, retry_fbs
+from server.market_coverage import WINDOW, Coverage
 from tests.browser import main
 from tests.legal_fixture import choice
 from tests.navigation import choose_market
@@ -267,6 +268,22 @@ def audit(origin, _first):
         page.get_by_text("Согласование №17", exact=True).first.wait_for()
         sweep(page, "Price history")
         click("Главная")
+        now = int(time.time())
+        coverage = Coverage(account, "fbs", now - WINDOW, now)
+        coverage.problems["100-20-1"] = "changed"
+        assert coverage.save()
+        page.evaluate("() => refresh()")
+        page.locator(".main-photo").click()
+        page.locator("dialog summary").filter(has_text="Требуют сверки").click()
+        assert "Площадка изменила данные сдачи" in page.locator("dialog").inner_text()
+        assert "6 пар" in page.locator("dialog").inner_text()
+        sweep(
+            page,
+            "Late evidence change",
+            modal=True,
+            last='dialog [data-act="go:orders"]',
+        )
+        click("Закрыть")
         # Exercise the real card and dialog with long, synthetic display strings.
         page.set_viewport_size(dict(width=320, height=568))
         amount = page.locator(".finance-card strong")
@@ -321,6 +338,7 @@ def audit(origin, _first):
             assert label in text
         for label in (
             "Требуют сверки",
+            "Площадка изменила данные сдачи",
             "Заказы ФБС",
             "К сборке",
             "В пути",

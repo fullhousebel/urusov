@@ -60,6 +60,8 @@ function jobCard(j) {
         ? pair('Услуги', rub(j.invoice.total)) +
           pair(fbo ? 'Оплата сразу' : 'Рекомендуемая оплата', j.invoice.due)
         : pair('Услуги', 'Стоимость уточняется'));
+    if (fbo && j.sourceReview)
+      controls += '<small>Нужна повторная сверка акта с площадкой. Исходная приёмка сохранена.</small>';
     if (!fbo && j.history?.some((h) => h.step === 'local_cancel_conflict'))
       controls += '<small>Сдача подтверждена площадкой после местной отмены.</small>';
     if (!fbo)

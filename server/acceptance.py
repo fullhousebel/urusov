@@ -3,8 +3,9 @@
 from collections import Counter
 from dataclasses import dataclass
 
-from .core import Problem, Work, check, conflict, dump, require, transaction
+from .core import Problem, check, conflict, dump, require, transaction
 from .finance import invoice
+from .market_coverage import assigned, source_problem
 from .stock import balance, item, verify_changes, verify_lots
 
 
@@ -17,18 +18,6 @@ class Fact:
     cancelled: bool = False
     destination: str = ""
     declared: tuple[tuple[str, int], ...] = ()
-
-
-def assigned(db, account):
-    w = Work(db, account.user)
-    w.shop(account.user, account.market)
-    require(
-        db.execute(
-            "SELECT 1 FROM shop_bindings WHERE uid=? AND market=? AND seller=?",
-            (account.user, account.market, account.seller),
-        ).fetchone()
-    )
-    return w
 
 
 def _partition(job, quantities, products):
@@ -114,6 +103,15 @@ def post(w, account, key, mode, ref, fact):
         quantities=sorted([p, n] for p, n in fact.quantities),
         boxes=sorted(fact.boxes),
     )
+    if (
+        mode == "fbo"
+        and fact.accepted is not None
+        and (not previous or "declared" in previous)
+    ):
+        evidence.update(
+            declared=sorted([p, n] for p, n in fact.declared),
+            destination=fact.destination.strip().casefold(),
+        )
     if previous:
         conflict(previous.get("warehouse", account.warehouse) == account.warehouse)
         conflict(
@@ -501,6 +499,8 @@ def retry_fbs(account, key):
             and r["warehouse"] == account.warehouse
             and r["market"] == account.market
         )
+        if source_problem(w, r):
+            return "review"
         if not r["issues"]:
             return "duplicate"
         _settle_fbs(w, account, r)
@@ -605,7 +605,7 @@ def matches(account, job, fact):
     )
 
 
-def link_supplies(account, candidates):
+def link_supplies(account, candidates, blocked, problems):
     """One-to-one matches in BOTH directions, re-evaluated inside the write lock."""
     counts = Counter()
     with transaction() as db:
@@ -641,24 +641,48 @@ def link_supplies(account, candidates):
                 if (not target or j["id"] == target) and matches(account, j, fact)
             ]
         degree = Counter(j["id"] for options in links.values() for j in options)
+        flagged = {
+            j["id"]
+            for j in open_jobs
+            if None in blocked or j["destination"].strip().casefold() in blocked
+        }
         for ref, options in links.items():
             if not options:
                 continue
-            if (
+            fact = candidates[ref]
+            if None in blocked or fact.destination.strip().casefold() in blocked:
+                problems.setdefault(ref, "incomplete_group")
+            elif (
                 len(options) != 1
                 or degree[options[0]["id"]] != 1
                 or options[0]["cancellation"]
             ):
-                for option in options:
-                    w = assigned(db, account)
-                    job = w.get("job", option["id"])
-                    if not job.get("review"):
-                        job["review"] = True
-                        w.save("market_review", job["id"], None, None)
-                counts["review"] += 1
-                continue
-            w = assigned(db, account)
-            job = w.get("job", options[0]["id"])
-            job["externalRef"] = ref
-            counts[post(w, account, job["id"], "fbo", job["ref"], candidates[ref])] += 1
+                problems[ref] = "ambiguous"
+            else:
+                # The candidate graph stays fixed across independent postings.
+                # Roll back all side effects of one failed posting before continuing.
+                db.execute("SAVEPOINT supply")
+                try:
+                    work = assigned(db, account)
+                    job = work.get("job", options[0]["id"])
+                    job["externalRef"] = ref
+                    result = post(work, account, job["id"], "fbo", job["ref"], fact)
+                except Problem:
+                    db.execute("ROLLBACK TO supply")
+                    problems[ref] = "posting"
+                else:
+                    counts[result] += 1
+                    continue
+                finally:
+                    db.execute("RELEASE supply")
+            flagged.update(j["id"] for j in options)
+            counts["review"] += 1
+        if flagged:
+            work = assigned(db, account)
+            for key in flagged:
+                job = work.get("job", key)
+                if not job.get("review"):
+                    job["review"] = True
+                    work.save("market_review", key, None, None)
+                    work = assigned(db, account)
     return counts

@@ -11,7 +11,7 @@ from server.__main__ import main
 from server.acceptance import retry_fbs
 from server.core import Problem, Work, init, transaction
 from server.stock import verify_lots
-from tests.sync_fixture import legacy_order
+from tests.sync_fixture import legacy_order, ozon_item
 from tests.test_live import ITEM
 from tests.test_market_sync import BEFORE, WB, MarketCase, O
 
@@ -393,7 +393,19 @@ class Lots(MarketCase):
         earlier = Fact("older", BEFORE - 5, (("1", 96),))
         self.assertEqual(import_fbs(self.account, earlier), "accepted")
         prior = self.receipt()["posted"]
-        self.assertEqual(self.sync(), {"review": 1})
+        # The scheduled pass now also rereads the older, already accepted posting.
+        original = worker.Reader.ozon
+
+        def detail(api, path, **body):
+            if (
+                path == "/v3/posting/fbs/get"
+                and body["posting_number"] == earlier.reference
+            ):
+                return ozon_item(earlier.reference, 96, earlier.accepted)
+            return original(api, path, **body)
+
+        with patch.object(worker.Reader, "ozon", detail):
+            self.assertEqual(self.sync(), {"review": 1})
         pending = self.view()["unpostedFbs"][0]["id"]
         self.assertEqual(self.physical(self.p), (4,))
 

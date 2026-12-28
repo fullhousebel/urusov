@@ -17,6 +17,7 @@ from .core import (
     when,
 )
 from .finance import pricing_review, statements
+from .market_coverage import source_problem
 from .stock import balance, intake_allowed, item
 
 
@@ -259,10 +260,20 @@ def snapshot(w):
     )
     if w.role in FACTORY:
         return data
+    problems = {
+        r["id"]: problem
+        for r in w.of("receipt").values()
+        if w.lead and r["accepted"] and (problem := source_problem(w, r))
+    }
+    changed = {
+        r["posted"]
+        for r in w.of("receipt").values()
+        if r["mode"] == "fbo" and r["id"] in problems
+    }
     jobs = []
     for j in w.of("job").values():
         if w.lead:
-            jobs.append(j)
+            jobs.append(dict(j, sourceReview=True) if j["id"] in changed else j)
         elif j["shop"] == w.me and j["market"] in w.u["shops"]:
             if j["mode"] == "fbs" and j["state"] != "sent":
                 continue
@@ -277,8 +288,11 @@ def snapshot(w):
     # A stock movement replaces this projection in the same commit. Never count both.
     unposted, reviews = [], []
     for r in w.of("receipt").values():
-        if r["mode"] != "fbs" or not r.get("issues"):
+        if r["mode"] != "fbs" or not (r.get("issues") or r["id"] in problems):
             continue
+        issue = problems.get(r["id"])
+        if "shop" not in r:
+            r = dict(r, shop=w.get("job", r["job"])["shop"])
         if not w.lead and (r["shop"] != w.me or r["market"] not in w.u["shops"]):
             continue
         qty = sum(n for _, n in r["quantities"])
@@ -291,9 +305,16 @@ def snapshot(w):
                     qty=qty,
                     sent=r["accepted"],
                     issues=(["local_cancel"] if r.get("cancelledJob") else [])
-                    + r["issues"],
+                    + r.get("issues", [])
+                    + (
+                        ["changed" if issue == "changed" else "unverified"]
+                        if issue
+                        else []
+                    ),
                     candidates=r.get("candidates", []),
-                    pricing=pricing_review(w, r) if "tariff" in r["issues"] else None,
+                    pricing=pricing_review(w, r)
+                    if "tariff" in r.get("issues", [])
+                    else None,
                     cancelled=bool(r.get("cancelSeen")),
                 )
             )

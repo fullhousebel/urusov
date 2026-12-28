@@ -164,15 +164,18 @@ def wb_orders(api):
         page = api.wb(
             "orders", limit=1000, next=cursor, dateFrom=api.start, dateTo=api.end
         )
-        for item in page["orders"]:
+        rows = page["orders"]
+        check(isinstance(rows, list) and len(rows) <= 1000)
+        following = number(page["next"])
+        for item in rows:
             if positive(item["warehouseId"]) == api.account.warehouse:
                 key = str(positive(item["id"]))
                 check(key not in orders)
                 orders[key] = (item.get("supplyId"), item.get("scanPrice"))
-        if not page["orders"] or not page["next"]:
+        if not following:
             return orders
-        check(positive(page["next"]) > cursor)
-        cursor = page["next"]
+        check(rows and following > cursor)
+        cursor = following
     check(False)
 
 
@@ -200,13 +203,14 @@ def wb_fbs(api, ref, status=None):
     check(False, "Нет подтверждённого времени приёмки задания WB")
 
 
-def wb_fbo(api, ref, job):
+def wb_fbo(api, ref, job, info=None):
     # actualWarehouseID is a WB destination, not the seller's warehouse.
     # Require the warehouse's independent outbound package register.
     manifest = api.account.fbw.get(ref)
     require(manifest and manifest.job == job)
     sid = numeric_ref(ref)
-    info = api.wb("supply", sid)
+    if info is None:
+        info = api.wb("supply", sid)
     if positive(info["statusID"]) != 5:
         check(info["statusID"] in (1, 2, 3, 4, 6))
         return None
@@ -289,7 +293,11 @@ def ozon_postings(api):
             ):
                 continue
             ref = row["posting_number"]
-            check(isinstance(ref, str) and row["status"] in query["statuses"])
+            check(
+                isinstance(ref, str)
+                and re.fullmatch(r"[A-Za-z0-9-]{1,100}", ref)
+                and row["status"] in query["statuses"]
+            )
             check(ref not in postings or postings[ref] == row["status"])
             postings[ref] = row["status"]
         if not page["has_next"]:
@@ -305,7 +313,7 @@ def wb_statuses(api, refs):
     for i in range(0, len(refs), 1000):
         batch = refs[i : i + 1000]
         rows = api.wb("status", orders=[numeric_ref(r) for r in batch])["orders"]
-        check(len(rows) == len(batch))
+        check(isinstance(rows, list) and len(rows) == len(batch))
         status = {str(positive(row["id"])): row for row in rows}
         check(set(status) == set(batch))
         statuses.update(status)
@@ -332,14 +340,14 @@ def ozon_supplies(api):
         for i in range(0, len(refs), 50):
             batch = refs[i : i + 50]
             rows = api.ozon("/v3/supply-order/get", order_ids=batch)["orders"]
-            check(len(rows) == len(batch))
+            check(isinstance(rows, list) and len(rows) == len(batch))
             found = {str(positive(row["order_id"])): row for row in rows}
             check(set(found) == set(batch) and not orders.keys() & found.keys())
             orders.update(found)
-        cursor = page.get("last_id")
-        check(len(ids) < 100 or cursor)
-        if not cursor or not ids:
+        cursor = page["last_id"]
+        if cursor in (None, ""):
+            check(len(ids) < 100)
             return orders
-        check(isinstance(cursor, str) and cursor not in seen)
+        check(ids and isinstance(cursor, str) and cursor not in seen)
         seen.add(cursor)
     check(False)

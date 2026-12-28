@@ -13,7 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from . import market_facts as facts
 from .acceptance import (
-    assigned,
     import_fbs,
     link_supplies,
     record_fact,
@@ -22,6 +21,7 @@ from .acceptance import (
 )
 from .accounts import Market
 from .core import Id, Problem, Text, check, require, transaction
+from .market_coverage import WINDOW, Coverage, assigned
 from .shop_names import _read, seller_id
 
 
@@ -100,7 +100,7 @@ class Reader:
         self.methods = {"/v1/roles"}
         self.orders = None
         self.end = int(time.time())
-        self.start = self.end - 28 * 86400
+        self.start = self.end - WINDOW
         if account.import_from:
             self.start = max(self.start, facts.stamp(account.import_from))
             check(self.start <= self.end)
@@ -136,7 +136,13 @@ class Reader:
             if response.status in (400, 404, 422):
                 check(False)
             if response.status != 200:
-                raise Unavailable()
+                raise Unavailable(
+                    "rate_limit"
+                    if response.status == 429
+                    else "server_error"
+                    if 500 <= response.status < 600
+                    else "transport"
+                )
             raw = response.read(4_194_305)
             check(len(raw) <= 4_194_304)
             return json.loads(raw, object_pairs_hook=unique_pairs)
@@ -198,7 +204,8 @@ def verify_account(api):
     )
     for correction in account.fbs_corrections.values():
         check(correction.start > 0)
-    for manifest in account.fbw.values():
+    for ref, manifest in account.fbw.items():
+        facts.numeric_ref(ref)
         check(len(set(manifest.packages)) == len(manifest.packages))
 
 
@@ -213,62 +220,143 @@ INVALID = (
 )
 
 
-def discover_fbs(api, existing, attempted, unresolved, posted):
-    """One pass per reference, including legacy reservations missing from the list."""
+TRANSPORT = (Unavailable, OSError, http.client.HTTPException)
+
+
+def transport_reason(error):
+    return (
+        str(error)
+        if isinstance(error, Unavailable)
+        and str(error) in ("rate_limit", "server_error")
+        else "transport"
+    )
+
+
+def fbs_list(api, coverage):
+    """Fully walk each window. Overlap is allowed only with matching evidence."""
+    refs = {}
+    api.orders = {}
+    now = api.end
+    try:
+        for api.start, api.end in coverage.windows():
+            if api.account.market == "Ozon":
+                page = facts.ozon_postings(api)
+            else:
+                orders = facts.wb_orders(api)
+                for ref, row in orders.items():
+                    check(ref not in api.orders or api.orders[ref] == row)
+                api.orders.update(orders)
+                page = facts.wb_statuses(api, list(orders))
+            for ref, status in page.items():
+                check(ref not in refs or refs[ref] == status)
+                refs[ref] = status
+    finally:
+        api.start, api.end = coverage.since, now
+    return refs
+
+
+def discover_fbs(api, existing, attempted, receipts, coverage):
     counts = Counter()
     ozon = api.account.market == "Ozon"
-    if ozon:
-        refs = facts.ozon_postings(api)
-    else:
-        api.orders = facts.wb_orders(api)
-        refs = facts.wb_statuses(api, list(api.orders))
-
-    # A local cancellation releases a reservation. Only the API can rule out
-    # handover. Never re-open historical manual postings or confirmed cancellations.
+    refs = fbs_list(api, coverage)
+    listed = set(refs)
+    # Previously confirmed postings get a bounded rotating detail check, even
+    # after they fall out of the list. New references and cancellations take priority.
+    rotating = set(
+        coverage.rotate(
+            ref for ref, r in receipts.items() if ozon and r["accepted"] is not None
+        )
+    )
     for ref, job in existing.items():
         if (
             not job.get("discovered")
             and not job.get("cancelSeen")
             and (
                 job["state"] != "sent"
-                or (job.get("source") == "api" and job["sent"] >= api.start)
+                or (
+                    job.get("source") == "api"
+                    and job["sent"] >= max(coverage.since, api.end - WINDOW)
+                )
             )
         ):
             refs.setdefault(ref, None)
+    if ozon:
+        for ref in sorted(rotating | coverage.problems.keys()):
+            refs.setdefault(ref, None)
+    elif missing := coverage.problems.keys() - refs.keys():
+        counts["review"] += len(missing)
 
     for ref, status in refs.items():
         known = existing.get(ref)
-        if known:
-            if known.get("cancelSeen") or (
-                known["state"] == "sent" and known.get("source") != "api"
-            ):
-                continue
-            if known.get("discovered") and status != "cancelled":
-                # A local number alone is not a replay after a shop or warehouse move.
-                if (ref, known["id"]) not in posted:
-                    counts["review"] += 1
-                    continue
-                if ref not in unresolved:
-                    counts["duplicate"] += 1
-                continue
+        prior = receipts.get(ref)
+        if known and known["state"] == "sent" and known.get("source") != "api":
+            continue
+        if (
+            known
+            and known.get("discovered")
+            and (not prior or prior["posted"] != known["id"])
+        ):
+            coverage.problems[ref] = "identity"
+            counts["review"] += 1
+            continue
+        if (
+            ozon
+            and prior
+            and prior["accepted"] is not None
+            and not prior.get("issues")
+            and status != "cancelled"
+            and known
+            and known.get("discovered")
+            and ref not in rotating
+            and ref not in coverage.problems
+        ):
+            continue
         try:
             fact = facts.ozon_fbs(api, ref) if ozon else facts.wb_fbs(api, ref, status)
-            if ozon and status is not None and fact is not None:
-                check(fact.cancelled == (status == "cancelled"))
+            if ozon and status is not None:
+                check(fact is not None and fact.cancelled == (status == "cancelled"))
+            if prior:
+                check(fact is not None)
+                if (
+                    fact.accepted != prior["accepted"]
+                    or sorted([s, n] for s, n in fact.quantities) != prior["quantities"]
+                    or (prior.get("cancelSeen") and not fact.cancelled)
+                ):
+                    attempted.add(ref)
+                    coverage.problems[ref] = "changed"
+                    counts["review"] += 1
+                    continue
             if fact is None:
                 result = "pending"
-            elif fact.accepted is not None and fact.accepted < api.start:
-                # The same cutoff applies to direct legacy lookups and discovery.
-                # Already recorded facts can still be reconciled from stored evidence.
+            elif (
+                not prior
+                and fact.accepted is not None
+                and fact.accepted < coverage.since
+            ):
                 if known and known["state"] not in ("sent", "cancelled"):
                     review(api.account, known["id"])
                     counts["review"] += 1
+                coverage.problems.pop(ref, None)
                 continue
             else:
                 attempted.add(ref)
                 result = import_fbs(api.account, fact)
+            coverage.problems.pop(ref, None)
+            if (
+                result == "duplicate"
+                and known
+                and (
+                    known.get("cancelSeen")
+                    or (ref not in listed and known.get("discovered"))
+                )
+            ):
+                continue
+        except TRANSPORT:
+            coverage.problems.setdefault(ref, "transport")
+            raise
         except INVALID:
             attempted.add(ref)
+            coverage.problems[ref] = "invalid"
             if known:
                 review(api.account, known["id"])
             result = "review"
@@ -276,125 +364,199 @@ def discover_fbs(api, existing, attempted, unresolved, posted):
     return counts
 
 
-def discover_fbo(api, reserved, earliest):
+def discover_fbo(api, reserved, coverage):
+    """List completeness precedes grouping. A broken detail can only be isolated
+    by a destination verified independently of the defective acceptance act."""
     account = api.account
-    candidates = {}
-    if account.market == "Ozon":
-        for ref, order in facts.ozon_supplies(api).items():
-            if (
-                ref in reserved
-                or (order.get("order_tags") or {}).get("seller_warehouse_id")
-                != account.warehouse
-            ):
+    ozon = account.market == "Ozon"
+    rows = facts.ozon_supplies(api) if ozon else account.fbw
+    candidates, blocked = {}, set()
+    counts = Counter()
+    # Discovery always scans the whole source. A source may not silently lose a
+    # previously unreadable detail merely because it vanished from the list.
+    for ref in coverage.problems.keys() - rows.keys() - reserved:
+        blocked.add(None)
+        counts["review"] += 1
+    identities = Counter()
+    for ref, row in rows.items():
+        if ref in reserved:
+            continue
+        destination = None
+        try:
+            if ozon:
+                if (
+                    facts.positive(row["order_tags"]["seller_warehouse_id"])
+                    != account.warehouse
+                ):
+                    coverage.problems.pop(ref, None)
+                    continue
+                supply = facts.single(row["supplies"])
+                sid = str(facts.positive(supply["supply_id"]))
+                identities[sid] += 1
+                name = supply["storage_warehouse"]["name"]
+                check(isinstance(name, str) and name.strip())
+                destination = name.strip().casefold()
+                fact = facts.ozon_fbo(api, ref, row)
+                check(fact and fact.accepted)
+            else:
+                sid = facts.numeric_ref(ref)
+                info = api.wb("supply", sid)
+                if info.get("actualWarehouseID") == row.destination:
+                    name = info.get("actualWarehouseName")
+                    if isinstance(name, str) and name.strip():
+                        destination = name.strip().casefold()
+                fact = facts.wb_fbo(api, ref, row.job, info)
+                if not fact:
+                    coverage.problems.pop(ref, None)
+                    continue
+                identities[ref] += 1
+            check(destination and fact.declared and fact.accepted <= api.end)
+            if account.import_from and fact.accepted < coverage.since:
+                coverage.problems.pop(ref, None)
                 continue
-            if (
-                order.get("state_updated_date")
-                and facts.stamp(order["state_updated_date"]) < earliest
-            ):
-                continue
-            fact = facts.ozon_fbo(api, ref, order)
-            if fact and fact.accepted:
-                check(
-                    isinstance(fact.destination, str)
-                    and fact.destination
-                    and fact.declared
+            declared = dict(fact.declared)
+            check(
+                len(declared) == len(fact.declared) == len(fact.quantities)
+                and len(dict(fact.quantities)) == len(fact.quantities)
+                and all(
+                    s in account.products and 0 <= n <= declared[s] and declared[s] > 0
+                    for s, n in fact.quantities
                 )
-                candidates[ref] = fact
-    else:
-        # The independent package register identifies URUSOV, the WB destination does not.
-        for ref, manifest in account.fbw.items():
-            if ref in reserved:
+            )
+            candidates[ref] = fact
+            coverage.problems.pop(ref, None)
+        except INVALID:
+            blocked.add(destination)
+            coverage.problems[ref] = "invalid_supply"
+            counts["review"] += 1
+    boxes = Counter(box for fact in candidates.values() for box in fact.boxes)
+    for ref, fact in candidates.items():
+        if identities[fact.reference] > 1 or any(boxes[b] > 1 for b in fact.boxes):
+            blocked.add(fact.destination.strip().casefold())
+            coverage.problems[ref] = "shared_identity"
+    counts.update(link_supplies(account, candidates, blocked, coverage.problems))
+    return counts
+
+
+def check_fbo(api, jobs, settled, coverage):
+    """Legacy order lookup plus bounded rechecks of already recorded supply acts."""
+    counts = Counter()
+    refs = set(coverage.rotate(set(settled) - jobs.keys()))
+    refs.update(coverage.problems.keys() & settled.keys())
+    for ref in sorted(jobs.keys() | refs):
+        key, local = jobs.get(ref) or settled[ref]
+        try:
+            fact = (
+                facts.ozon_fbo(api, ref)
+                if api.account.market == "Ozon"
+                else facts.wb_fbo(
+                    api, ref, api.account.fbw[ref].job if ref not in jobs else key
+                )
+            )
+            if ref in settled:
+                check(fact and fact.accepted)
+            result = (
+                "pending"
+                if fact is None
+                else record_fact(api.account, key, "fbo", local, fact)
+            )
+            coverage.problems.pop(ref, None)
+            if ref not in jobs and result == "duplicate":
                 continue
-            fact = facts.wb_fbo(api, ref, manifest.job)
-            if fact and fact.accepted:
-                check(isinstance(fact.destination, str) and fact.destination)
-                candidates[ref] = fact
-    if account.import_from:
-        boundary = facts.stamp(account.import_from)
-        candidates = {
-            ref: fact for ref, fact in candidates.items() if fact.accepted >= boundary
-        }
-    return link_supplies(account, candidates)
+        except TRANSPORT:
+            coverage.problems.setdefault(ref, "transport")
+            raise
+        except INVALID:
+            coverage.problems[ref] = "changed" if ref in settled else "invalid_supply"
+            if ref not in settled:
+                review(api.account, key)
+            result = "review"
+        counts[result] += 1
+    return counts
 
 
 def sync(account):
     api = Reader(account)
-    verify_account(api)
+    start = facts.stamp(account.import_from) if account.import_from else api.start
+    fbs = Coverage(account, "fbs", start, api.end)
+    fbo = Coverage(account, "fbo", start, api.end)
+    try:
+        verify_account(api)
+    except TRANSPORT as error:
+        fbs.reason = fbo.reason = transport_reason(error)
+        fbs.save()
+        fbo.save()
+        raise
     with transaction(False) as db:
         w = assigned(db, account)
-        local = [
-            j
-            for j in w.of("job").values()
-            if j["market"] == account.market
-            and j["shop"] == account.user
-            and not j.get("parentJob")
-        ]
-        existing = {}
-        for j in local:
-            if j["mode"] == "fbs" and (
-                j["state"] != "cancelled" or j["ref"] not in existing
+        existing, reserved, jobs, settled, receipts = {}, set(), {}, {}, {}
+        pending = fbo.old.get("retryList", False)
+        for j in w.of("job").values():
+            if j["market"] != account.market or j["shop"] != w.me or j.get("parentJob"):
+                continue
+            if j["mode"] == "fbs":
+                if j["state"] != "cancelled" or j["ref"] not in existing:
+                    existing[j["ref"]] = j
+                continue
+            if j.get("internal") and not j.get("externalRef"):
+                if j["state"] not in ("sent", "cancelled"):
+                    pending = True
+                continue
+            ref = j.get("externalRef", j["ref"])
+            reserved.add(ref)
+            if not j.get("internal") and j["state"] not in ("sent", "cancelled"):
+                jobs[ref] = (j["id"], j["ref"])
+        for r in w.of("receipt").values():
+            if (
+                r["market"] != account.market
+                or r["seller"] != account.seller
+                or r.get("warehouse", account.warehouse) != account.warehouse
             ):
-                existing[j["ref"]] = j
-        receipts = [
-            r
-            for r in w.of("receipt").values()
-            if r["mode"] == "fbs"
-            and r.get("shop") == w.me
-            and r["market"] == account.market
-            and r["seller"] == account.seller
-            and r["warehouse"] == account.warehouse
-        ]
-        posted = {(r["reference"], r["posted"]) for r in receipts if r["posted"]}
-        unresolved = {r["reference"]: r["id"] for r in receipts if r.get("issues")}
-        reserved = {
-            j.get("externalRef", j["ref"])
-            for j in local
-            if j["mode"] == "fbo" and (not j.get("internal") or j.get("externalRef"))
-        }
-        pending = [
-            j["at"]
-            for j in local
-            if j.get("internal")
-            and not j.get("externalRef")
-            and j["state"] not in ("sent", "cancelled")
-        ]
-        jobs = [
-            (j["id"], j["ref"])
-            for j in local
-            if j["mode"] == "fbo"
-            and not j.get("internal")
-            and j["state"] not in ("sent", "cancelled")
-        ]
+                continue
+            job = w.of("job").get(r.get("job"), {})
+            if r.get("shop", job.get("shop")) != w.me:
+                continue
+            if r["mode"] == "fbs":
+                receipts[r["reference"]] = r
+            elif r["accepted"] and job:
+                settled[job.get("externalRef", job["ref"])] = (job["id"], job["ref"])
+    fbo.retry_list = pending
     counts = Counter()
     attempted = set()
     try:
-        counts.update(discover_fbs(api, existing, attempted, unresolved, posted))
+        counts.update(discover_fbs(api, existing, attempted, receipts, fbs))
     except INVALID:
+        fbs.reason = "incomplete_list"
         counts["review"] += 1
-    if pending:
+    except TRANSPORT as error:
+        fbs.reason = transport_reason(error)
+        fbs.save()
+        if pending or jobs or settled:
+            fbo.reason = "interrupted"
+            fbo.save()
+        raise
+    if not fbs.save():
+        counts["review"] += 1
+    if fbs.until < api.end and account.import_from:
+        counts["backlog"] += 1
+    if pending or jobs or settled:
         try:
-            counts.update(discover_fbo(api, reserved, min(pending)))
+            if pending:
+                counts.update(discover_fbo(api, reserved, fbo))
+                fbo.retry_list = bool(fbo.problems.keys() - reserved)
+            counts.update(check_fbo(api, jobs, settled, fbo))
         except INVALID:
+            fbo.reason = "incomplete_list"
             counts["review"] += 1
-    for key, ref in jobs:
-        try:
-            fact = (
-                facts.ozon_fbo(api, ref)
-                if account.market == "Ozon"
-                else facts.wb_fbo(api, ref, key)
-            )
-            result = (
-                "pending"
-                if fact is None
-                else record_fact(account, key, "fbo", ref, fact)
-            )
-        except INVALID:
-            review(account, key)
-            result = "review"
-        counts[result] += 1
-    for ref, key in unresolved.items():
-        if ref not in attempted:
-            counts[retry_fbs(account, key)] += 1
+        except TRANSPORT as error:
+            fbo.reason = transport_reason(error)
+            fbo.save()
+            raise
+        if not fbo.save():
+            counts["review"] += 1
+    for ref, r in receipts.items():
+        if r.get("issues") and ref not in attempted and ref not in fbs.problems:
+            counts[retry_fbs(account, r["id"])] += 1
     return counts
 
 
@@ -409,7 +571,7 @@ def main():
     except Exception:
         sys.exit("Сверка приостановлена. Проверь подключение и лимиты площадки.")
     print(json.dumps(counts, sort_keys=True))
-    if counts["review"] or counts["partial"]:
+    if counts["review"] or counts["partial"] or counts["backlog"]:
         sys.exit("Есть неполные или противоречивые данные. Нужна сверка.")
 
 
