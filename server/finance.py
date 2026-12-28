@@ -1,3 +1,5 @@
+import hmac
+import secrets
 from collections import defaultdict
 from datetime import timedelta
 from itertools import permutations
@@ -5,7 +7,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field
 
-from .accounts import Market
+from .accounts import Market, digest
 from .core import (
     TRADERS,
     Id,
@@ -16,6 +18,7 @@ from .core import (
     action,
     check,
     conflict,
+    dump,
     require,
     when,
 )
@@ -63,7 +66,7 @@ def discount(w: Work, shop: Id, market: Market, unit: Percent, box: Percent):
     return w.new("discount", shop=shop, market=market, unit=unit, box=box)
 
 
-def price(rates, job, lines, service, n, discount, box=None):
+def price_options(rates, job, lines, service, box=None):
     candidates = []
     for r in rates:
         if r["price"] is None or r["service"] != service:
@@ -79,46 +82,65 @@ def price(rates, job, lines, service, n, discount, box=None):
             if values.items() >= r["scope"].items():
                 candidates.append(r)
                 break
-    # Nested scopes refine a rate. Never choose between intersecting exceptions.
-    matches = [
+    # More specific scopes override their ancestors. Incomparable scopes need a decision.
+    return [
         r
         for r in candidates
-        if all(r["scope"].items() >= other["scope"].items() for other in candidates)
+        if not any(other["scope"].items() > r["scope"].items() for other in candidates)
     ]
-    conflict(
-        len(matches) == 1, "Руководителю нужно указать однозначный тариф на услугу"
-    )
-    r = matches[0]
-    amount = n * r["price"] * (100 - discount)
-    conflict(
-        amount % 100 == 0, "Сумма меньше точности копейки. Уточни тариф или скидку"
-    )
+
+
+def charge(options, n, discount, choice=None):
+    if not options:
+        conflict(type(choice) is int, "Нет тарифа на дату сдачи")
+        rate = dict(id=None, price=choice)
+    elif len(options) > 1:
+        rate = next((r for r in options if r["id"] == choice), None)
+        conflict(rate, "Пересекаются условия тарифов")
+    else:
+        check(choice is None, "Нельзя менять определённую ставку")
+        rate = options[0]
+    amount = n * rate["price"] * (100 - discount)
+    conflict(amount % 100 == 0, "Получилась доля копейки. Округление не согласовано")
     return dict(
-        rate=r["id"], price=r["price"], discount=discount, qty=n, total=amount // 100
+        rate=rate["id"],
+        price=rate["price"],
+        discount=discount,
+        qty=n,
+        total=amount // 100,
     )
 
 
-def invoice(w, job, boxes, box, accepted):
-    # Tariff revisions (including removal via price=None) are append-only.
+def historical_terms(w, job, accepted):
     # Row order breaks ties between edits within a single second.
     rates = {}
     for rate in w.of("rate").values():
-        if rate["at"] <= accepted:
-            rates[rate["service"], tuple(sorted(rate["scope"].items()))] = rate
-
-    d = {"unit": 0, "box": 0}
+        key = rate["service"], tuple(sorted(rate["scope"].items()))
+        if rates.get(key, {}).get("at", 0) <= rate["at"] <= accepted:
+            rates[key] = rate
+    discount = {"unit": 0, "box": 0, "at": 0}
     for x in w.of("discount").values():
-        if x["at"] <= accepted and (x["shop"], x["market"]) == (
+        if discount["at"] <= x["at"] <= accepted and (x["shop"], x["market"]) == (
             job["shop"],
             job["market"],
         ):
-            d = x
+            discount = x
+    return rates.values(), discount
+
+
+def invoice(w, job, boxes, box, accepted, choices=None):
+    rates, d = historical_terms(w, job, accepted)
+    if choices is None:
+        choices = [None] * len(job["lines"])
+    check(len(choices) == len(job["lines"]))
     services = [
-        price(rates.values(), job, [line], "unit", line["qty"], d["unit"])
-        for line in job["lines"]
+        charge(
+            price_options(rates, job, [line], "unit"), line["qty"], d["unit"], choice
+        )
+        for line, choice in zip(job["lines"], choices, strict=True)
     ]
     delivery = (
-        price(rates.values(), job, job["lines"], "box", boxes, d["box"], box)
+        charge(price_options(rates, job, job["lines"], "box", box), boxes, d["box"])
         if boxes
         else None
     )
@@ -130,6 +152,135 @@ def invoice(w, job, boxes, box, accepted):
         else (actual.replace(day=28) + timedelta(days=4)).replace(day=1)
     )
     return dict(services=services, delivery=delivery, total=total, due=str(due))
+
+
+def pricing_review(w, r):
+    """Quote only the original FBS receipt. No caller-supplied shop, lines or time."""
+    require(w.lead)
+    if not (
+        r["mode"] == "fbs"
+        and r["accepted"]
+        and "tariff" in r.get("issues", ())
+        and r.get("items")
+        and not r.get("mappingBlocked")
+        and not r.get("decision")
+        and [line["qty"] for line in r["items"]] == [qty for _, qty in r["quantities"]]
+    ):
+        return None
+    target = w.of("job").get(r["posted"]) if r["posted"] else r
+    if not target or target.get("invoice") is not None:
+        return None
+    if r["posted"] and not (
+        target["state"] == "sent"
+        and target.get("source") == "api"
+        and (
+            target["shop"],
+            target["market"],
+            target["mode"],
+            target["ref"],
+            target["sent"],
+        )
+        == (r["shop"], r["market"], r["mode"], r["reference"], r["accepted"])
+    ):
+        return None
+    rates, discount = historical_terms(w, r, r["accepted"])
+    rows = []
+    for line in r["items"]:
+        options = price_options(rates, r, [line], "unit")
+        if not options:
+            status = "missing"
+        elif len(options) > 1:
+            status = "conflict"
+        elif line["qty"] * options[0]["price"] * (100 - discount["unit"]) % 100:
+            status = "fraction"
+        else:
+            status = "fixed"
+        rows.append(
+            dict(
+                **line,
+                status=status,
+                options=[
+                    dict(id=o["id"], scope=o["scope"], price=o["price"])
+                    for o in options
+                ],
+            )
+        )
+    revision = digest(dump([w.me, r, target, rows, discount]))
+    return dict(
+        key=r["id"],
+        revision=revision,
+        lines=rows,
+        discount=discount["unit"],
+        discountId=discount.get("id"),
+        effective=r["accepted"],
+        month=month(r["accepted"]),
+        shop=r["shop"],
+        market=r["market"],
+        ref=r["reference"],
+        service="unit",
+    )
+
+
+Choices = list[Money | Id | None]
+# A restart invalidates pending previews. Confirmed documents survive in SQLite.
+_PREVIEW_KEY = secrets.token_bytes(32)
+
+
+def _quote(w, key, revision, choices, reason):
+    require(w.lead)
+    r = w.get("receipt", key)
+    review = pricing_review(w, r)
+    conflict(
+        review and review["revision"] == revision, "Расчёт изменился. Открой его заново"
+    )
+    conflict(
+        any(x["status"] in ("missing", "conflict") for x in review["lines"]),
+        "Нет доступной корректировки. Проверь точность суммы или повтори сверку",
+    )
+    bill = invoice(
+        w,
+        dict(shop=r["shop"], market=r["market"], lines=r["items"]),
+        0,
+        None,
+        r["accepted"],
+        choices,
+    )
+    approval = hmac.digest(
+        _PREVIEW_KEY, dump([review, reason, choices, bill]).encode(), "sha256"
+    ).hex()
+    return dict(before=review, after=bill, reason=reason, approval=approval)
+
+
+@action
+def preview_fbs_price(w: Work, key: Id, revision: Text, choices: Choices, reason: Text):
+    return _quote(w, key, revision, choices, reason)
+
+
+@action
+def apply_fbs_price(
+    w: Work, key: Id, revision: Text, choices: Choices, reason: Text, approval: Text
+):
+    proposal = _quote(w, key, revision, choices, reason)
+    conflict(
+        hmac.compare_digest(proposal.pop("approval").encode(), approval.encode()),
+        "Проверь предварительный расчёт",
+    )
+    r = w.get("receipt", key)
+    target = w.get("job", r["posted"]) if r["posted"] else r
+    decision = w.new("price_decision", author=w.me, receipt=key, **proposal)
+    target["invoice"] = dict(proposal["after"], decision=decision)
+    if not r["posted"]:
+        r["billingItems"] = r["items"]
+    r["decision"] = decision
+    r["issues"].remove("tariff")
+    w.details = dict(
+        receipt=key,
+        revision=revision,
+        decision=decision,
+        effective=r["accepted"],
+        total=target["invoice"]["total"],
+    )
+    return decision
 
 
 @action
@@ -201,7 +352,14 @@ def statements(w, jobs, payments):
     grouped = defaultdict(
         lambda: defaultdict(
             lambda: dict(
-                billed=0, paid=0, fbs=0, fbo=0, boxes=0, shipments=[], payments=[]
+                unpriced=0,
+                billed=0,
+                paid=0,
+                fbs=0,
+                fbo=0,
+                boxes=0,
+                shipments=[],
+                payments=[],
             )
         )
     )
@@ -215,6 +373,8 @@ def statements(w, jobs, payments):
         m = grouped[j["shop"], j["market"]][month(j["sent"])]
         if j["invoice"] is not None:
             m["billed"] += j["invoice"]["total"]
+        else:
+            m["unpriced"] += 1
         m[j["mode"]] += sum(l["qty"] for l in j["lines"])
         m["boxes"] += j["boxes"]
         m["shipments"].append(j["id"])
@@ -225,9 +385,12 @@ def statements(w, jobs, payments):
             m["paid"] += p["received"]
     rows = []
     for (shop, market), months in grouped.items():
-        carry = 0
+        carry = pending = 0
         for period, m in sorted(months.items()):
             m["opening"] = carry
+            m["openingPending"] = pending
+            pending += m["unpriced"]
+            m["closingPending"] = pending
             carry += m["billed"] - m["paid"]
             rows.append(
                 dict(shop=shop, market=market, month=period, closing=carry, **m)

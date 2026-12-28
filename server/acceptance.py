@@ -398,7 +398,9 @@ def _settle_fbs(w, account, r):
                 cancellation=False,
                 invoice=r.pop("invoice", None),
             )
-            if len(lines) != len(r["items"]):
+            if "billingItems" in r:
+                job["billingItems"] = r.pop("billingItems")
+            elif len(lines) != len(r["items"]):
                 job["billingItems"] = r["items"]
             if r.get("cancelSeen"):
                 job["cancelSeen"] = r["cancelSeen"]

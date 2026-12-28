@@ -234,7 +234,39 @@ def audit(origin, _first):
             modal=True,
             last='dialog [data-act="go:orders"]',
         )
-        click("Закрыть")
+        assert "Нет ставки на дату сдачи" in report
+        assert "Итог неполный" in page.locator(".finance-card").inner_text()
+        assert page.evaluate(
+            "data.statements.some(r => r.unpriced && billText(r).includes('итог неполный'))"
+        )
+        click("Уточнить стоимость")
+        page.locator("dialog [name=line0]").fill("30,00")
+        click("Проверить расчёт")
+        assert page.locator("dialog [name=reason]:invalid").count()
+        page.locator("dialog [name=reason]").fill("Согласование №17")
+        sweep(page, "Price form", modal=True, last="dialog form button[type=submit]")
+        click("Проверить расчёт")
+        page.get_by_text("Предварительный расчёт", exact=True).wait_for()
+        assert "180 ₽" in page.locator("dialog").inner_text()
+        assert "100-20-1" in page.locator("dialog").inner_text()
+        assert not fixture.view()["priceDecisions"]
+        sweep(page, "Price preview", modal=True, last="dialog form button[type=submit]")
+        click("Исправить")
+        assert page.locator("dialog [name=line0]").input_value() == "30,00"
+        assert page.locator("dialog [name=reason]").input_value() == "Согласование №17"
+        click("Проверить расчёт")
+        click("Подтвердить начисление")
+        page.locator("dialog").wait_for(state="hidden")
+        assert page.evaluate(
+            "data.statements.some(r => r.billed === 18000 && !r.closingPending)"
+        )
+        assert page.evaluate("data.fbsReviews[0].issues.join() === 'ambiguous'")
+        assert "Итог неполный" not in page.locator(".finance-card").inner_text()
+        page.locator(".finance-card").click()
+        page.locator("summary").filter(has_text="История уточнений ФБС").click()
+        page.get_by_text("Согласование №17", exact=True).first.wait_for()
+        sweep(page, "Price history")
+        click("Главная")
         # Exercise the real card and dialog with long, synthetic display strings.
         page.set_viewport_size(dict(width=320, height=568))
         amount = page.locator(".finance-card strong")
@@ -272,6 +304,12 @@ def audit(origin, _first):
         page.locator("dialog").wait_for(state="hidden")
         enter("ozon_seller", "Выбор площадки")
         choose_market(page)
+        assert page.evaluate(
+            "!data.priceDecisions && !data.fbsReviews && !JSON.stringify(data).includes('Согласование №17')"
+        )
+        assert page.evaluate(
+            "data.statements.some(r => r.billed===18000 && billText(r).includes('180 ₽'))"
+        )
         hero = page.locator(".main-photo")
         assert "Сегодня отгружено ФБС" in hero.inner_text()
         assert hero.locator("strong").inner_text() == "6 пар"

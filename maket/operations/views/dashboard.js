@@ -74,6 +74,7 @@ function reviewFbs() {
             .filter(Boolean)
             .map((p) => '<small>' + positionLabel(p) + ' · ' + nameOf(p.owner) + '</small>')
             .join('') +
+          priceControl(r.pricing) +
           (r.cancelled ? '<small>Отмена после сдачи</small>' : ''),
       ),
     ),
@@ -133,7 +134,9 @@ function home() {
     tile('HandCoins') +
       '<span class="finance-label"><b>' +
       (lead() ? 'К получению' : 'К оплате') +
-      '</b><small>За услуги склада</small></span><strong>' +
+      '</b><small>' +
+      (money.some((s) => s.closingPending) ? 'Итог неполный' : 'За услуги склада') +
+      '</small></span><strong>' +
       rub(sum(money, (s) => (lead() && !scope ? Math.max(s.closing, 0) : s.closing))) +
       '</strong>' +
       arrow,

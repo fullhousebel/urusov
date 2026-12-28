@@ -408,6 +408,16 @@ def verify_changes(w):
             before = w.original.get(key)
             if before == dump(row):
                 continue
+            # Filling only a missing invoice on an already posted job has no
+            # inventory delta. Any other difference still checks both lot versions.
+            if (
+                kind == "job"
+                and row.get("state") == "sent"
+                and row.get("invoice")
+                and row["invoice"].get("decision")
+                and before == dump(dict(row, invoice=None))
+            ):
+                continue
             for version in (row, json.loads(before) if before else {}):
                 for part in (version, *version.get("lines", ())):
                     if part.get("lot"):

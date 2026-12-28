@@ -127,11 +127,107 @@ function exportButtons(text) {
     })
   );
 }
+const fee = (s) => s.qty + ' × ' + rub(s.price) + ' · скидка ' + s.discount + '% · ' + rub(s.total);
+
+function priceControl(p) {
+  if (!p) return '';
+  const has = (status) => p.lines.some((l) => l.status === status);
+  if (has('fraction')) return '<small>Получилась доля копейки. Округление не согласовано.</small>';
+  if (!has('missing') && !has('conflict')) return '<small>Тариф найден. Ожидается повторная сверка.</small>';
+  return (
+    (has('missing') ? '<small>Нет ставки на дату сдачи.</small>' : '') +
+    (has('conflict') ? '<small>Пересекаются условия тарифов.</small>' : '') +
+    btn('Уточнить стоимость', () => openPricing(p))
+  );
+}
+
+function priceHeader(p) {
+  return (
+    pair(shop(p.shop, p.market), safe(p.market)) +
+    pair('ФБС · ' + safe(p.ref), dateTime(p.effective) + ' мск') +
+    pair('Сборка · ' + p.month, 'Скидка ' + p.discount + '%')
+  );
+}
+
+function priceField(line, i, value) {
+  const name = 'line' + i;
+  if (line.status === 'missing') return money(name, 'Ставка за пару до скидки', value);
+  if (line.status === 'fixed') return pair('Ставка за пару', rub(line.options[0].price));
+  const labels = { shop: 'Магазин', market: 'Площадка', model: 'Модель', size: 'Размер' };
+  const options = line.options.map((o) => {
+    const scopeLabel = Object.entries(o.scope)
+      .map(([k, v]) => labels[k] + ' ' + (k === 'shop' ? who(v)?.shops[market] || display(who(v)) : v))
+      .join(' · ');
+    return [o.id, scopeLabel + ' · ' + rub(o.price)];
+  });
+  return select(name, 'Применить к этой строке', [['', 'Выбери тариф'], ...options], value);
+}
+
+function priceSummary(d) {
+  return (
+    priceHeader(d.before) +
+    list(d.before.lines, (line, i) => pair(itemName(line), fee(d.after.services[i]))) +
+    pair('Основание', safe(d.reason)) +
+    pair('Итого за одну отгрузку', rub(d.after.total))
+  );
+}
+
+function openPricing(p, draft = {}) {
+  const fields = p.lines
+    .map((l, i) => pair(itemName(l), pairs(l.qty)) + priceField(l, i, draft['line' + i]))
+    .join('');
+  sheet(
+    'Стоимость отгрузки ФБС',
+    priceHeader(p) +
+      form(
+        fields + input('reason', 'Основание', 'text', draft.reason, false, 'maxlength="100"'),
+        'Проверить расчёт',
+        async (f) => {
+          const values = p.lines.map((l, i) => {
+            const v = f['line' + i];
+            if (l.status === 'missing') return kop(v);
+            return l.status === 'conflict' ? v : null;
+          });
+          const args = { key: p.key, revision: p.revision, choices: values, reason: f.reason };
+          const result = await api('preview_fbs_price', args, crypto.randomUUID());
+          if (!dialog.open) return;
+          sheet(
+            'Предварительный расчёт',
+            priceSummary(result) +
+              '<small>Изменится только стоимость этой отгрузки. Остатки и прайс сохранятся.</small>' +
+              btn('Исправить', () => openPricing(p, f)) +
+              op('Подтвердить начисление', 'apply_fbs_price', { ...args, approval: result.approval }),
+          );
+        },
+      ),
+  );
+}
+
+function historicalPrices() {
+  const open = data.fbsReviews.filter((r) => selected(r) && r.pricing);
+  const history = data.priceDecisions.filter((d) => selected(d.before)).reverse();
+  if (!open.length && !history.length) return '';
+  return card(
+    (open.length
+      ? details(
+          'Уточнить стоимость ФБС · ' + open.length,
+          list(open, (r) => card(priceHeader(r.pricing) + priceControl(r.pricing))),
+        )
+      : '') +
+      (history.length
+        ? details(
+            'История уточнений ФБС',
+            list(history, (d) => card(priceSummary(d) + pair(nameOf(d.author), dateTime(d.at) + ' мск'))),
+          )
+        : ''),
+  );
+}
+
 function billText(r) {
-  const fee = (s) => s.qty + ' × ' + rub(s.price) + ' · скидка ' + s.discount + '% · ' + rub(s.total);
+  const pending = (n) => (n ? ' · итог неполный, без стоимости отгрузок — ' + n : '');
   return [
     who(r.shop).shops[r.market] + ' · ' + r.market + ' · ' + r.month,
-    'Входящий остаток ' + rub(r.opening),
+    'Входящий остаток ' + rub(r.opening) + pending(r.openingPending),
     'ФБС ' + r.fbs + ' шт · ФБО ' + r.fbo + ' шт · коробов ' + r.boxes,
     ...shipmentsWithFacts()
       .filter((j) => r.shipments.includes(j.id))
@@ -154,9 +250,9 @@ function billText(r) {
       .map(
         (p) => dateTime(p.confirmed) + ' · заявлено ' + rub(p.announced) + ' · получено ' + rub(p.received),
       ),
-    'Начислено ' + rub(r.billed),
+    'Начислено ' + rub(r.billed) + pending(r.unpriced),
     'Подтверждено ' + rub(r.paid),
-    'К оплате ' + rub(r.closing),
+    'К оплате ' + rub(r.closing) + pending(r.closingPending),
   ].join('\n');
 }
 function finance() {
@@ -164,7 +260,7 @@ function finance() {
     title('Услуги склада') +
     stack(
       (lead()
-        ? tariffs()
+        ? historicalPrices() + tariffs()
         : card(
             op('Средства доступны к получению', 'payment', { market }, money('amount', 'Сумма'), (f) => ({
               amount: kop(f.amount),
@@ -194,9 +290,11 @@ function finance() {
           const text = billText(r);
           return card(
             pair(shop(r.shop) + ' · ' + r.month, rub(r.closing)) +
-              (r.closing < 0
-                ? '<small>Вы заплатили вперёд. Стоимость следующих услуг спишется из этой суммы автоматически.</small>'
-                : '') +
+              (r.closingPending
+                ? '<small>Итог неполный. Уточняется стоимость отгрузок ФБС — ' + r.closingPending + '</small>'
+                : r.closing < 0
+                  ? '<small>Вы заплатили вперёд. Стоимость следующих услуг спишется из этой суммы автоматически.</small>'
+                  : '') +
               details('Отчёт за месяц', '<pre>' + safe(text) + '</pre>' + exportButtons(text)),
           );
         }),

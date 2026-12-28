@@ -149,6 +149,9 @@ def command(w, op, args, nonce):
             str(x["loc"][0]) for x in e.errors(include_input=False) if x["loc"]
         )
         raise Problem("Проверь поля формы " + names[:100], 422)
+    if op == "preview_fbs_price":
+        # No journal entry or nonce reservation for a read-only preview.
+        return key
     verify_changes(w)
     w.save(op, key, nonce, fingerprint)
     result = dict(id=key)

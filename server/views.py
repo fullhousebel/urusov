@@ -16,7 +16,7 @@ from .core import (
     require,
     when,
 )
-from .finance import statements
+from .finance import pricing_review, statements
 from .stock import balance, intake_allowed, item
 
 
@@ -293,6 +293,7 @@ def snapshot(w):
                     issues=(["local_cancel"] if r.get("cancelledJob") else [])
                     + r["issues"],
                     candidates=r.get("candidates", []),
+                    pricing=pricing_review(w, r) if "tariff" in r["issues"] else None,
                     cancelled=bool(r.get("cancelSeen")),
                 )
             )
@@ -309,6 +310,7 @@ def snapshot(w):
                     sent=r["accepted"],
                     boxes=0,
                     lines=r.get("items", [dict(qty=qty)]),
+                    billingItems=r.get("billingItems"),
                     invoice=r.get("invoice"),
                 )
             )
@@ -353,6 +355,7 @@ def snapshot(w):
                 1 for p in w.people.values() if p["enabled"] and not p["temporary"]
             ),
             fbsReviews=reviews,
+            priceDecisions=list(w.of("price_decision").values()),
             shipped=sum(
                 line["qty"]
                 for j in shipments
