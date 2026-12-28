@@ -8,5 +8,7 @@ COPY tests/ /requirements/tests/
 RUN --mount=type=secret,id=ca,required=true python -m pip install --cert /run/secrets/ca --only-binary=:all: --no-cache-dir -r /requirements/tests/requirements.txt \
     && python -m pip check
 WORKDIR /src
+# The real pre-update guard invokes /usr/bin/python3 -I explicitly.
+RUN ln -s /usr/local/bin/python3 /usr/bin/python3
 RUN useradd --uid 10001 --no-create-home check && git config --system safe.directory /src
 USER check
