@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 COPY server/ /requirements/server/
 COPY tests/ /requirements/tests/
-RUN python -m pip install --only-binary=:all: --no-cache-dir -r /requirements/tests/requirements.txt \
+RUN --mount=type=secret,id=ca,required=true python -m pip install --cert /run/secrets/ca --only-binary=:all: --no-cache-dir -r /requirements/tests/requirements.txt \
     && python -m pip check
 WORKDIR /src
 RUN useradd --uid 10001 --no-create-home check && git config --system safe.directory /src

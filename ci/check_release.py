@@ -68,7 +68,17 @@ def build(src, tmp):
         shutil.copyfile(src / path, context / path)
     result = tmp / "image"
     subprocess.run(
-        ["docker", "build", "--iidfile", str(result), "-f", "-", str(context)],
+        [
+            "docker",
+            "build",
+            "--secret",
+            "id=ca,src=/etc/ssl/certs/ca-certificates.crt",
+            "--iidfile",
+            str(result),
+            "-f",
+            "-",
+            str(context),
+        ],
         input=(src / "ci/Dockerfile").read_bytes(),
         check=True,
     )
@@ -148,6 +158,8 @@ def run(image, src, name, command, expected):
 
 
 def main(sha):
+    # Only the disposable checkout under the private temporary parent is shared with UID 10001.
+    os.umask(0o022)
     with tempfile.TemporaryDirectory() as temp:
         tmp = Path(temp)
         src = tmp / "code"
