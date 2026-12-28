@@ -9,8 +9,5 @@ if [ -z "$browser" ]; then
  browser=$(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -path '*/chrome-headless-shell-linux64/chrome-headless-shell' -print -quit)
 fi
 test -x "$browser"
-home=$(mktemp -d)
-chown urusov:urusov "$home"
-trap 'rm -rf "$home"' EXIT
-runuser -u urusov -- env HOME="$home" XDG_CONFIG_HOME="$home/.config" XDG_CACHE_HOME="$home/.cache" CHROMIUM="$browser" /opt/urusov/check-venv/bin/python -B -m tests.browser
+bash deploy/regcloud-test.sh "$browser"
 echo 'Browser smoke passed'

@@ -17,7 +17,7 @@ REQUIREMENTS = (
     "tests/requirements.txt",
 )
 SUITES = (
-    ("Server", "unittest -v", 74),
+    ("Server", "unittest -v", 77),
     ("Migration", "tests.release_migration -v", 1),
     ("Desktop", "tests.browser", "Chromium OK"),
     ("Mobile", "tests.browser", "Chromium OK"),

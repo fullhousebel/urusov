@@ -9,7 +9,7 @@ test "$(id -u)" = 0
 test -x /opt/urusov/venv/bin/python
 test -x /opt/urusov/check-venv/bin/python
 # Tests exclusively use disposable databases; never run against the live database.
-runuser -u urusov -- /opt/urusov/check-venv/bin/python -B -m unittest -v
+bash deploy/regcloud-test.sh
 install -d -m 0700 /etc/urusov
 install -d -m 0700 -o urusov -g urusov /var/lib/urusov
 if [ ! -e /etc/urusov/web.env ]; then

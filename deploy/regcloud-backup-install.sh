@@ -24,7 +24,7 @@ for file in backup.env recipient.asc s3.credentials; do
  test "$(stat -c '%u:%a' "/etc/urusov/$file")" = 0:600
 done
 /opt/urusov/backup-venv/bin/python -B -c 'import boto3, pydantic'
-runuser -u urusov-check -- /opt/urusov/check-venv/bin/python -B -m unittest -v
+bash deploy/regcloud-test.sh
 for unit in urusov-release-sync.timer urusov-release-sync.service urusov-backup.timer urusov-backup.service urusov-snapshot.service urusov-backup-trial.service; do
  if systemctl is-active --quiet "$unit"; then
   echo "Busy: $unit" >&2

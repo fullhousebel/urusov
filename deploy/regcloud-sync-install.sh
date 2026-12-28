@@ -5,6 +5,8 @@ set -euo pipefail
 umask 022
 install -d -m 0755 /opt/urusov/releases
 install -o root -g root -m 0755 "$(dirname "$0")/regcloud-preupdate.sh" /usr/local/sbin/urusov-backup-before-update
+install -o root -g root -m 0755 "$(dirname "$0")/regcloud-test.sh" /usr/local/sbin/urusov-local-tests
+install -o root -g root -m 0644 "$(dirname "$0")/verify_release.py" /usr/local/sbin/urusov-verify-release
 if ! id urusov-check >/dev/null 2>&1; then
  useradd --system --no-create-home --shell /usr/sbin/nologin urusov-check
 fi
@@ -33,16 +35,26 @@ if [[ ! -d "$new" ]]; then
  mv "$tmp/release" "$new"
 fi
 [[ $(git -C "$new" rev-parse HEAD) == "$target" ]]
+test ! -L "$new"
+changes=$(git -C "$new" status --porcelain --ignored)
+test -z "$changes"
 # A release must have a compatible schema, environment, and dependency set.
 for p in server/schema.sql server/requirements.txt server/urusov.service; do
  cmp -s "$old/$p" "$new/$p" || { echo "Manual migration required: $p" >&2; exit 1; }
 done
 # Changes to backup code/units require a reviewed, separately installed copy.
-for p in server/{backup.py,archive.py,s3store.py,requirements-backup.txt,urusov-backup.service,urusov-backup-trial.service,urusov-backup-alert@.service,urusov-snapshot.service,urusov-backup.timer} deploy/{regcloud-preupdate.sh,regcloud-sync-install.sh}; do
- cmp -s "/opt/urusov/backup-current/$p" "$new/$p" || { echo "Manual backup migration required: $p" >&2; exit 1; }
+# Pin the trusted CI entry points and the transitive snapshot/trial imports too.
+for p in .github/workflows/release-checks.yml ci/{Dockerfile,check_release.py} \
+         deploy/{verify_release.py,regcloud-test.sh,regcloud-preupdate.sh,regcloud-sync-install.sh} \
+         server/{__init__.py,core.py,accounts.py,shop_names.py,schema.sql} \
+         server/{backup.py,archive.py,s3store.py,requirements-backup.txt} \
+         server/urusov-{backup.service,backup-trial.service,backup-alert@.service,snapshot.service,backup.timer}; do
+ cmp -s "/opt/urusov/backup-current/$p" "$new/$p" || { echo "Manual backup/CI review required: $p" >&2; exit 1; }
 done
-# No deployment scripts from GitHub are executed as root.
-(cd "$new" && runuser -u urusov-check -- /opt/urusov/check-venv/bin/python -B -m unittest -v)
+# Only a reviewed, installed verifier may authorise this SHA. No candidate code as root.
+runuser -u urusov-check -- /usr/bin/python3 -I /usr/local/sbin/urusov-verify-release "$target"
+(cd "$new" && /usr/local/sbin/urusov-local-tests)
+[[ $(git ls-remote --heads "$repo" "$ref" | cut -f1) == "$target" ]]
 # Stop writes only after the candidate passes. Backup before changing a real database.
 systemctl stop urusov.service
 restore_old() {
