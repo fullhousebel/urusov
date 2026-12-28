@@ -1,0 +1,20 @@
+name: URUSOV release checks
+
+on: [push, pull_request, merge_group, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: URUSOV isolated release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact revision and migration history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify all five suites
+        run: python3 -I -u ci/check_release.py "$GITHUB_SHA"
