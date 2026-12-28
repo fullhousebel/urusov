@@ -1,5 +1,7 @@
 """One physical pool. Reservations are derived, never copied between counters."""
 
+import json
+from collections import Counter
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -157,7 +159,7 @@ def advance(
     return key
 
 
-def balance(w, p):
+def balance(w, p, *, display=False):
     """Only non-overlapping buckets count against the holder."""
     key = p["id"]
     pending = sum(
@@ -180,9 +182,12 @@ def balance(w, p):
                 else:
                     active += line["qty"]
     free = p["physical"] - listed - held - ordered - active - pending
-    conflict(free >= 0, "Недостаточно свободного товара. Проверь заказы и резервы")
+    # A bad reservation must not make unrelated positions or alerts unreadable.
+    if not display:
+        conflict(free >= 0, "Недостаточно свободного товара. Проверь заказы и резервы")
     return dict(
-        free=free,
+        free=max(free, 0),
+        **({"overreserved": -free} if free < 0 else {}),
         listed=listed,
         held=held,
         ordered=ordered,
@@ -387,34 +392,169 @@ def give_back(
     return w.new("back", holder=w.me, owner=owner, amounts=amounts)
 
 
-def verify_lots(w):
-    """Conservation across all holders, checked before committing inventory changes."""
-    if (
-        not {"position", "allocation", "job", "transfer", "back", "return"}
-        & w.cache.keys()
+def verify_changes(w):
+    """Check both ends of each modified stock record, including released reservations."""
+    lots, keys = set(), set()
+    for kind in (
+        "batch",
+        "position",
+        "allocation",
+        "job",
+        "transfer",
+        "back",
+        "return",
     ):
-        return
+        for key, row in w.cache.get(kind, {}).items():
+            before = w.original.get(key)
+            if before == dump(row):
+                continue
+            for version in (row, json.loads(before) if before else {}):
+                for part in (version, *version.get("lines", ())):
+                    if part.get("lot"):
+                        lots.add(part["lot"])
+                    if part.get("position"):
+                        keys.add(part["position"])
+                if kind == "transfer" and version.get("source"):
+                    keys.add(version["source"])
+                keys.update(version.get("amounts", {}))
+    for key in keys:
+        lots.add(w.get("position", key)["lot"])
+    if lots:
+        verify_lots(w, lots)
+
+
+def verify_lots(w, lots=None):
+    """Without a scope, audit the entire warehouse. A lot includes all its holders."""
     positions = w.of("position")
-    totals = {}
-    for p in positions.values():
-        key = p["lot"]
-        source = positions[key]
+    complete = lots is None
+    if complete:
+        lots = {p["lot"] for p in positions.values()}
+    group = {k: p for k, p in positions.items() if p["lot"] in lots}
+    totals, out, back = Counter(), Counter(), Counter()
+    for key in lots:
+        source = group.get(key)
         conflict(
-            source["owner"] == p["owner"]
-            and source["holder"] == p["owner"]
-            and item(source) == item(p)
+            source and source["lot"] == key and source["holder"] == source["owner"]
         )
-        totals[key] = totals.get(key, 0) + p["physical"]
-        if w.original.get(p["id"]) != dump(p):
-            balance(w, p)
-    for job in w.of("job").values():
-        if job["state"] == "sent":
-            for line in job["lines"]:
-                totals[line["lot"]] += line["qty"] - line["returned"]
-    for key, n in totals.items():
-        p = positions[key]
-        line = w.get("batch", p["batch"])["lines"][p["line"]]
+    for key, p in group.items():
+        lot = p["lot"]
+        source = group[lot]
         conflict(
-            n == line["actual"] and line["lot"] == key,
+            key == p["id"]
+            and source["owner"] == p["owner"]
+            and source["batch"] == p["batch"]
+            and item(source) == item(p)
+            and type(p["physical"]) is int
+            and p["physical"] >= 0
+        )
+        totals[lot] += p["physical"]
+        balance(w, p)
+
+    seen = set()
+    for a in w.of("allocation").values():
+        if not complete and a["position"] not in group:
+            continue
+        pair = (a["position"], a["market"])
+        conflict(
+            a["position"] in group
+            and pair not in seen
+            and min(a["held"], a["listed"]) >= 0
+        )
+        seen.add(pair)
+    for t in w.of("transfer").values():
+        if t["state"] not in ("pending", "accepted"):
+            continue
+        if (
+            not complete
+            and t.get("source") not in group
+            and t.get("position") not in group
+        ):
+            continue
+        source = group.get(t.get("source"))
+        conflict(
+            source
+            and source["holder"] == source["owner"] == t["owner"]
+            and t["recipient"] != t["owner"]
+            and t["offered"] > 0
+            and item(t) == item(source)
+        )
+        if t["state"] == "pending":
+            continue
+        child = group.get(t["position"])
+        conflict(
+            child
+            and child.get("transfer") == t["id"]
+            and child["lot"] == t["source"]
+            and child["holder"] == t["recipient"]
+            and child["owner"] == t["owner"]
+            and item(t) == item(child)
+            and t["taken"] == t["offered"]
+        )
+    for row in w.of("back").values():
+        for key, qty in row["amounts"].items():
+            if complete or key in group:
+                p = group.get(key)
+                conflict(
+                    p
+                    and p.get("transfer")
+                    and p["owner"] == row["owner"]
+                    and p["holder"] == row["holder"]
+                    and qty > 0
+                )
+                back[key] += qty
+    for job in w.of("job").values():
+        if job["state"] == "cancelled":
+            continue
+        for line in job["lines"]:
+            key, lot = line["position"], line["lot"]
+            if not complete and lot not in lots and key not in group:
+                continue
+            p = group.get(key)
+            conflict(
+                p
+                and p["holder"] == job["shop"]
+                and p["owner"] == line["owner"]
+                and p["lot"] == lot
+                and item(p) == item(line)
+                and 0 <= line["returned"] <= line["qty"]
+                and line["qty"] > 0
+            )
+            if job["state"] == "sent":
+                totals[lot] += line["qty"] - line["returned"]
+                # Customer returns go to the original owner, not the recipient.
+                out[key] += line["qty"]
+    for key, p in group.items():
+        if key != p["lot"]:
+            t = w.of("transfer").get(p.get("transfer"))
+            conflict(
+                t
+                and t["state"] == "accepted"
+                and t["position"] == key
+                and p["physical"] + out[key] + back[key] == t["taken"],
+                "Не сходится движение по передаче",
+            )
+    if complete:
+        for batch in w.of("batch").values():
+            if batch["state"] == "received":
+                for index, line in enumerate(batch["lines"]):
+                    if line["actual"]:
+                        p = group.get(line.get("lot"))
+                        conflict(
+                            p and p["batch"] == batch["id"] and p.get("line") == index
+                        )
+    for key in lots:
+        p = positions[key]
+        batch = w.of("batch").get(p["batch"])
+        conflict(
+            batch
+            and batch["owner"] == p["owner"]
+            and batch["state"] == "received"
+            and 0 <= p["line"] < len(batch["lines"])
+        )
+        line = batch["lines"][p["line"]]
+        conflict(
+            totals[key] == line["actual"]
+            and line["lot"] == key
+            and item(line) == item(p),
             "Движения партии не сходятся с приёмкой",
         )

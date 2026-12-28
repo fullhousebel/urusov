@@ -35,6 +35,20 @@ class Product(Strict):
     size: str = Field(max_length=60)
 
 
+class FbsCorrection(Strict):
+    """An approved revision in this shop's protected configuration."""
+
+    revision: int = Field(gt=0)
+    previous: Product
+    corrected: Product
+    effective_from: str
+    decision: int = Field(gt=0)
+
+    @property
+    def start(self):
+        return facts.stamp(self.effective_from)
+
+
 class Manifest(Strict):
     job: Id | None = None
     destination: int = Field(gt=0)
@@ -48,6 +62,7 @@ class Account(Strict):
     warehouse: int = Field(gt=0)
     token: SecretStr
     products: dict[str, Product] = Field(min_length=1)
+    fbs_corrections: dict[str, FbsCorrection] = {}
     fbw: dict[str, Manifest] = {}
     box: Text | None = None
     import_from: str | None = None
@@ -181,6 +196,8 @@ def verify_account(api):
         len({(p.sku, p.model, p.size) for p in account.products.values()})
         == len(account.products)
     )
+    for correction in account.fbs_corrections.values():
+        check(correction.start > 0)
     for manifest in account.fbw.values():
         check(len(set(manifest.packages)) == len(manifest.packages))
 

@@ -31,7 +31,7 @@ from .core import (
     require,
     transaction,
 )
-from .stock import intake_allowed, verify_lots
+from .stock import intake_allowed, verify_changes
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = {
@@ -149,7 +149,7 @@ def command(w, op, args, nonce):
             str(x["loc"][0]) for x in e.errors(include_input=False) if x["loc"]
         )
         raise Problem("Проверь поля формы " + names[:100], 422)
-    verify_lots(w)
+    verify_changes(w)
     w.save(op, key, nonce, fingerprint)
     result = dict(id=key)
     if hasattr(w, "secret"):

@@ -24,7 +24,7 @@ BEFORE = stamp("2025-12-31T20:59:59Z")
 AFTER = BEFORE + 1
 
 
-class Acceptance(test_live.Base):
+class MarketCase(test_live.Base):
     receive = test_live.Stock.receive
     allocate = test_live.Stock.allocate
     free = test_live.Stock.free
@@ -33,7 +33,8 @@ class Acceptance(test_live.Base):
         super().setUp()
         self.enterContext(patch.object(worker.time, "time", return_value=AFTER + 600))
         self.a = self.member()
-        self.p = self.receive()
+        with patch.object(worker.time, "time", return_value=BEFORE - 50):
+            self.p = self.receive()
         self.call("tariff", service="unit", price=3000, now=BEFORE - 100)
         self.call("tariff", service="box", price=20000, now=BEFORE - 100)
 
@@ -82,7 +83,42 @@ class Acceptance(test_live.Base):
         ):
             return dict(worker.sync(self.account))
 
+    def discovery(self, market=O):
+        with patch.object(worker.time, "time", return_value=BEFORE - 100):
+            self.p = self.receive(item=dict(test_live.ITEM, sku="new"))
+        position = self.view(self.a)["positions"][-1]
+        self.account = setup(
+            dict(shop=self.a, market=market, lines=[position]), SELLERS[market]
+        )
+        self.profile = {"sid": SELLERS[WB]}
+        self.roles = {"roles": [{"methods": sorted(worker.OZON_READ)}]}
+        self.fbs = ozon_item("100-20-1", 6, BEFORE)
+        self.routes = {
+            "/v4/posting/fbs/list": dict(has_next=False, postings=[self.fbs["result"]]),
+            "/v3/posting/fbs/get": self.fbs,
+        }
+
+    def statement(self):
+        rows = self.view(self.a)["statements"]
+        return [(r["month"], r["fbs"], r["billed"]) for r in rows if r["fbs"]]
+
+    def release(self, reserved=96):
+        self.call(
+            "allocate",
+            self.a,
+            position=self.p,
+            market=WB,
+            bucket="held",
+            previous=reserved,
+            qty=0,
+            verified=False,
+        )
+
+
+class Acceptance(MarketCase):
     def test_local_cancel_then_handover_with_unavailable_stock(self):
+        # This particular lot arrived after handover and cannot cover the release.
+        self.p = self.receive(item=dict(test_live.ITEM, sku="late"))
         self.prepare()
         self.call("progress", key=self.key, step="cancel", expected="ordered")
         old = self.view()["jobs"][0]
@@ -97,7 +133,7 @@ class Acceptance(test_live.Base):
             self.assertEqual(lead["fbsReviews"][0]["issues"], ["local_cancel", "stock"])
             self.assertEqual(self.view(self.a)["unpostedFbs"][0]["sent"], BEFORE)
             self.assertEqual(self.statement(), [("2025-12", 10, 30000)])
-            self.assertEqual(self.free(), 100)
+            self.assertEqual(self.view(self.a)["positions"][-1]["free"], 100)
 
     def test_local_cancel_then_handover_relist_and_late_cancel(self):
         self.discovery()
@@ -608,21 +644,6 @@ class Acceptance(test_live.Base):
             record_fact(self.account, other, "fbo", ref, fact)
         self.assertEqual(self.view()["shipped"], 6)
 
-    def discovery(self, market=O):
-        with patch.object(worker.time, "time", return_value=BEFORE - 100):
-            self.p = self.receive(item=dict(test_live.ITEM, sku="new"))
-        position = self.view(self.a)["positions"][-1]
-        self.account = setup(
-            dict(shop=self.a, market=market, lines=[position]), SELLERS[market]
-        )
-        self.profile = {"sid": SELLERS[WB]}
-        self.roles = {"roles": [{"methods": sorted(worker.OZON_READ)}]}
-        self.fbs = ozon_item("100-20-1", 6, BEFORE)
-        self.routes = {
-            "/v4/posting/fbs/list": dict(has_next=False, postings=[self.fbs["result"]]),
-            "/v3/posting/fbs/get": self.fbs,
-        }
-
     def test_discovered_without_order_midnight_and_replay(self):
         self.discovery()
         self.assertFalse(self.view()["jobs"])
@@ -833,22 +854,6 @@ class Acceptance(test_live.Base):
         self.account.import_from = "2026-01-01T00:00:00+03:00"
         self.assertEqual(self.sync(), {})
         self.assertFalse(self.view()["jobs"])
-
-    def statement(self):
-        rows = self.view(self.a)["statements"]
-        return [(r["month"], r["fbs"], r["billed"]) for r in rows if r["fbs"]]
-
-    def release(self, reserved=96):
-        self.call(
-            "allocate",
-            self.a,
-            position=self.p,
-            market=WB,
-            bucket="held",
-            previous=reserved,
-            qty=0,
-            verified=False,
-        )
 
     def test_shortage_repair_and_retry_from_saved_receipt(self):
         self.discovery()

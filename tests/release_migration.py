@@ -175,6 +175,7 @@ class Migration(unittest.TestCase):
     def test_from_published(self):
         from server import archive, core, documents, s3store
         from server.backup import restore
+        from server.stock import verify_lots
         from tests.legal_fixture import accept, bundle
         from tests.test_live import client
         from tests.test_s3 import S3
@@ -283,6 +284,8 @@ class Migration(unittest.TestCase):
                 core.transaction(False) as db,
             ):
                 assert history(db) == original
+                lead = db.execute("SELECT id FROM users WHERE role='lead'").fetchone()
+                verify_lots(core.Work(db, lead["id"]))
                 for row in db.execute("SELECT id FROM users WHERE temporary=0"):
                     assert documents.ready(documents.current(db, row["id"]))
             print("Migration, old passwords, permissions, documents and restore OK")

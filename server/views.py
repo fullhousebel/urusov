@@ -57,7 +57,7 @@ def catalogue(w):
 def positions(w):
     for p in w.of("position").values():
         if w.lead or w.me == p["holder"]:
-            buckets = balance(w, p)
+            buckets = balance(w, p, display=True)
             alloc = [a for a in w.of("allocation").values() if a["position"] == p["id"]]
             yield dict(
                 **p,
@@ -85,7 +85,7 @@ def colleague(w, key):
     for p in w.of("position").values():
         if p["holder"] != key:
             continue
-        b = balance(w, p)
+        b = balance(w, p, display=True)
         data = item(p)
         if stock and any(b[k] for k in ("listed", "ordered", "held", "active")):
             data.update({k: b[k] for k in ("listed", "ordered", "held", "active")})
@@ -292,6 +292,7 @@ def snapshot(w):
                     sent=r["accepted"],
                     issues=(["local_cancel"] if r.get("cancelledJob") else [])
                     + r["issues"],
+                    candidates=r.get("candidates", []),
                     cancelled=bool(r.get("cancelSeen")),
                 )
             )

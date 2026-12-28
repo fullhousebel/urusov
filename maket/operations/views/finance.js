@@ -140,7 +140,9 @@ function billText(r) {
           ? dateTime(j.sent) + ' · ФБС · ' + pairs(sum(j.lines, (l) => l.qty)) + ' · стоимость уточняется'
           : [
               dateTime(j.sent) + ' · ' + j.ref + ' · ' + (j.mode === 'fbs' ? 'ФБС' : 'ФБО'),
-              ...j.lines.map((l, i) => [l.model, l.sku, l.size, fee(j.invoice.services[i])].join(' ')),
+              ...(j.billingItems || j.lines).map((l, i) =>
+                [l.model, l.sku, l.size, fee(j.invoice.services[i])].join(' '),
+              ),
               j.boxes ? 'Короба ' + (j.box || '') + ' ' + fee(j.invoice.delivery) : '',
               'Начислено ' + rub(j.invoice.total) + ' · оплата ' + j.invoice.due,
             ]

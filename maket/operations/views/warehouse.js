@@ -13,7 +13,8 @@ const amounts = (p) =>
   pair('Резерв ФБО', p.held) +
   pair('В заявках ФБО', p.active) +
   pair('На подтверждении', p.pending) +
-  pair('Физически', p.physical);
+  pair('Физически', p.physical) +
+  (p.overreserved ? pair('Резерв превышает остаток', p.overreserved) : '');
 const sameItem = (p, q) => p.sku === q.sku && p.size === q.size && p.model === q.model;
 function ask(p) {
   const owners = data.people.filter((x) => ['owner', 'seller'].includes(x.role) && x.id !== me().id);

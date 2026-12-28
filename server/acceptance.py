@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from .core import Problem, Work, check, conflict, dump, require, transaction
 from .finance import invoice
-from .stock import balance, item, verify_lots
+from .stock import balance, item, verify_changes, verify_lots
 
 
 @dataclass(frozen=True)
@@ -184,50 +184,139 @@ def post(w, account, key, mode, ref, fact):
             posted["cancelSeen"] = w.now
             w.get("receipt", rid)["cancelSeen"] = w.now
     job["history"].append(dict(step=result, by="api", at=w.now, state=job["state"]))
-    verify_lots(w)
+    verify_changes(w)
     w.save("market_sync", key, None, None)
     return result
 
 
-def _stock_lines(w, receipt, job):
-    """Plan a complete movement before consuming any listing or physical stock."""
-    lines, listings = [], []
-    if job:
-        # Keep the existing reservation on any mismatch. Never use another lot.
-        expected = {(l["sku"], l["model"], l["size"]): l for l in job["lines"]}
-        conflict(len(expected) == len(job["lines"]) == len(receipt["items"]))
-        for product in receipt["items"]:
-            line = expected.get((product["sku"], product["model"], product["size"]))
-            conflict(line and line["qty"] == product["qty"] and not line["returned"])
-            position = w.get("position", line["position"])
-            conflict(position["physical"] >= line["qty"])
-            balance(w, position)
-            lines.append(line)
-        return lines, listings
+def _resolve_products(w, account, r):
+    """Pin mappings to external lines. Only a dated, server-side correction may rebind."""
+    old = r.get("items")
+    quantities = r["quantities"]
+    if old is not None and len(old) != len(quantities):
+        return "mapping"
+    items, versions, changes = [], {}, []
+    blocked = set(r.get("mappingBlocked", ()))
+    missing = False
+    for i, (sku, qty) in enumerate(quantities):
+        current = account.products.get(sku)
+        if current is None:
+            missing = True
+            continue
+        target = current.model_dump()
+        previous = item(old[i]) if old else None
+        version = r.get("mappingVersions", {}).get(sku, 0)
+        proof = account.fbs_corrections.get(sku)
+        changed = previous is not None and previous != target
+        if changed:
+            blocked.add(sku)
+        if proof:
+            evidence = dict(external=sku, **proof.model_dump())
+            if (
+                proof.corrected != current
+                or proof.start > r["accepted"]
+                or proof.revision < version
+            ):
+                blocked.add(sku)
+                continue
+            if proof.revision == version:
+                # A stale worker cannot invalidate a previously approved correction.
+                if changed or not any(
+                    all(h[k] == v for k, v in evidence.items())
+                    for h in r.get("mappingHistory", ())
+                ):
+                    blocked.add(sku)
+                    continue
+            else:
+                if changed and proof.previous.model_dump() != previous:
+                    continue
+                changes.append(dict(evidence, at=w.now))
+                version = proof.revision
+            blocked.discard(sku)
+        items.append(dict(**target, qty=qty))
+        versions[sku] = version
 
+    if missing or blocked:
+        # Remember a mismatch across retries, even when other lines are incomplete.
+        blocked.update(r.get("mappingBlocked", ()))
+        blocked.update(change["external"] for change in changes)
+        if blocked:
+            r["mappingBlocked"] = sorted(blocked)
+        return "product" if missing else "mapping"
+    if len({(p["sku"], p["model"], p["size"]) for p in items}) != len(items):
+        return "mapping"
+    r.pop("mappingBlocked", None)
+    if changes:
+        r.setdefault("mappingHistory", []).extend(changes)
+    r.update(items=items, mappingVersions=versions)
+
+
+def _reserved_lines(w, receipt, job):
+    # Split only where an existing reservation already fixes every quantity and lot.
+    conflict(
+        job.get("received")
+        and job["state"] in ("ordered", "packing", "delivery")
+        and (job["shop"], job["market"], job["mode"], job["ref"])
+        == (receipt["shop"], receipt["market"], "fbs", receipt["reference"])
+    )
+    positions = w.of("position")
+    lines = []
+    for product in receipt["items"]:
+        reserved = [line for line in job["lines"] if item(line) == item(product)]
+        conflict(sum(line["qty"] for line in reserved) == product["qty"])
+        for line in reserved:
+            p = positions.get(line["position"])
+            conflict(
+                p
+                and p["at"] <= job["at"] <= receipt["accepted"]
+                and p["holder"] == receipt["shop"]
+                and p["owner"] == line["owner"]
+                and p["lot"] == line["lot"]
+                and item(p) == item(line)
+                and not line["returned"]
+                and 0 < line["qty"] <= p["physical"]
+            )
+        lines.extend(reserved)
+    conflict(len(lines) == len(job["lines"]) == len({l["position"] for l in lines}))
+    return lines
+
+
+def _stock_lines(w, receipt, job):
+    """Plan all lines first. A listing is not a reservation for a particular order."""
+    if job:
+        return _reserved_lines(w, receipt, job), []
+    lines, listings = [], []
     for product in receipt["items"]:
         qty = product["qty"]
-        matches = [
-            p
-            for p in w.of("position").values()
-            if p["holder"] == w.me
-            and p["at"] <= receipt["accepted"]
-            and item(p) == item(product)
-            and p["physical"] > 0
-        ]
-        conflict(len(matches) == 1)
-        p = matches[0]
-        allocation = next(
-            (
-                a
-                for a in w.of("allocation").values()
-                if a["position"] == p["id"] and a["market"] == receipt["market"]
-            ),
-            None,
-        )
-        conflict(
-            qty <= balance(w, p)["free"] + (allocation["listed"] if allocation else 0)
-        )
+        candidates = []
+        for p in w.of("position").values():
+            if (
+                p["holder"] != receipt["shop"]
+                or p["at"] > receipt["accepted"]
+                or item(p) != item(product)
+                or p["physical"] <= 0
+            ):
+                continue
+            allocation = next(
+                (
+                    a
+                    for a in w.of("allocation").values()
+                    if a["position"] == p["id"] and a["market"] == receipt["market"]
+                ),
+                None,
+            )
+            # A position overcommitted to other reservations cannot be a candidate.
+            buckets = balance(w, p, display=True)
+            if buckets.get("overreserved"):
+                continue
+            available = buckets["free"] + (allocation["listed"] if allocation else 0)
+            if available:
+                candidates.append((p, allocation, available))
+        whole = [c for c in candidates if c[2] >= qty]
+        if len(whole) != 1 and len(candidates) > 1:
+            receipt["candidates"] = [p["id"] for p, _, _ in candidates]
+        conflict(len(whole) == 1)
+        p, allocation, _ = whole[0]
         if allocation:
             listings.append((allocation, min(qty, allocation["listed"])))
         lines.append(
@@ -249,23 +338,23 @@ def _settle_fbs(w, account, r):
     # A later reservation cannot prove ownership of stock at handover.
     late_order = not r["posted"] and job and job["at"] > r["accepted"]
     issues = ["late_order"] if late_order else []
-    if "items" not in r:
-        if any(sku not in account.products for sku, _ in r["quantities"]):
-            r["issues"] = issues + ["product"]
+    if not r["posted"]:
+        r.pop("candidates", None)
+        reason = _resolve_products(w, account, r)
+        if reason:
+            r["issues"] = issues + [reason]
             return
-        r["items"] = [
-            dict(**account.products[sku].model_dump(), qty=qty)
-            for sku, qty in r["quantities"]
-        ]
     if not r["posted"] and not late_order:
         try:
+            problem = "reserve" if job else "stock"
             lines, listings = _stock_lines(w, r, job)
+            problem = "lot_balance"
             # Even a pre-existing lot imbalance must not erase the API evidence.
-            verify_lots(w)
+            verify_lots(w, {line["lot"] for line in lines})
         except Problem as error:
             if error.status != 409:
                 raise
-            issues.append("stock")
+            issues.append("ambiguous" if r.get("candidates") else problem)
         else:
             if not job:
                 key = w.new(
@@ -309,12 +398,14 @@ def _settle_fbs(w, account, r):
                 cancellation=False,
                 invoice=r.pop("invoice", None),
             )
+            if len(lines) != len(r["items"]):
+                job["billingItems"] = r["items"]
             if r.get("cancelSeen"):
                 job["cancelSeen"] = r["cancelSeen"]
             job["history"].append(
                 dict(step="accepted", by="api", at=w.now, state="sent")
             )
-            verify_lots(w)
+            verify_lots(w, {line["lot"] for line in lines})
 
     # Move a previously fixed invoice to the posted job, never calculate it twice.
     target = job if r["posted"] else r

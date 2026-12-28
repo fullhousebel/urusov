@@ -5,12 +5,21 @@ from contextlib import closing
 
 from . import documents
 from .accounts import bootstrap, reissue_owner
-from .core import Problem, database, dump, fbs_inventory, init, transaction
+from .core import Problem, Work, database, dump, fbs_inventory, init, transaction
+from .stock import verify_lots
 
 
 def main():
     if sys.argv[1:] == ["init"]:
         init()
+    elif sys.argv[1:] == ["check-stock"]:
+        with closing(sqlite3.connect(database().as_uri() + "?mode=ro", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            lead = db.execute("SELECT id FROM users WHERE role='lead'").fetchone()
+            if not lead:
+                sys.exit("Нет руководителя для проверки")
+            verify_lots(Work(db, lead["id"]))
     elif sys.argv[1:] == ["check-fbs"]:
         with closing(sqlite3.connect(database().as_uri() + "?mode=ro", uri=True)) as db:
             report = fbs_inventory(db)
@@ -37,7 +46,7 @@ def main():
                 reissue_owner(db, password)
     else:
         sys.exit(
-            "python -m server init | check-fbs | owner | reissue-owner (только из консоли) | check-documents FILE | documents FILE"
+            "python -m server init | check-stock | check-fbs | owner | reissue-owner (только из консоли) | check-documents FILE | documents FILE"
         )
     print("Готово")
 

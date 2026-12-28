@@ -6,7 +6,7 @@ import time
 from playwright.sync_api import sync_playwright
 
 from server import accounts, core, documents
-from server.acceptance import Fact, import_fbs
+from server.acceptance import Fact, import_fbs, retry_fbs
 from tests.browser import main
 from tests.legal_fixture import choice
 from tests.navigation import choose_market
@@ -105,7 +105,9 @@ def audit(origin, _first):
             (core.dump({"Ozon": "Магазин"}), fixture.a),
         )
         tokens["ozon_seller"] = activated_session(db, fixture.a)
-    fixture.receive(4)
+    first_lot = fixture.receive(4)
+    other_lot = fixture.receive(4)
+    fixture.allocate(other_lot, 4, bucket="held")
     account = setup(
         dict(shop=fixture.a, market="Ozon", lines=fixture.view()["positions"][0:1])
     )
@@ -206,6 +208,33 @@ def audit(origin, _first):
         sweep(page, "FBS report", modal=True, last='dialog [data-act="go:orders"]')
         click("Закрыть")
         assert page.evaluate("!shipments('fbs').includes('Добавить заказ')")
+        fixture.call(
+            "allocate",
+            fixture.a,
+            position=other_lot,
+            market="Ozon",
+            bucket="held",
+            qty=0,
+            previous=4,
+            verified=False,
+        )
+        receipt = fixture.view()["unpostedFbs"][0]["id"]
+        assert retry_fbs(account, receipt) == "review"
+        page.locator(".main-photo").click()
+        page.locator("dialog summary").filter(has_text="Требуют сверки").click()
+        report = page.locator("dialog").inner_text()
+        assert (
+            "Несколько партий" in report
+            and first_lot[-6:] in report
+            and other_lot[-6:] in report
+        )
+        sweep(
+            page,
+            "Review candidate lots",
+            modal=True,
+            last='dialog [data-act="go:orders"]',
+        )
+        click("Закрыть")
         # Exercise the real card and dialog with long, synthetic display strings.
         page.set_viewport_size(dict(width=320, height=568))
         amount = page.locator(".finance-card strong")
@@ -258,6 +287,9 @@ def audit(origin, _first):
             "К сборке",
             "В пути",
             "Добавить заказ",
+            "Несколько партий",
+            first_lot[-6:],
+            other_lot[-6:],
         ):
             assert label not in text
         assert text.count("6 пар") == 4

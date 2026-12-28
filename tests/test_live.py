@@ -342,7 +342,8 @@ class Stock(Base):
         return legacy_order(self.lead, self.a, p, n, ref, **args)
 
     def test_fbs(self):
-        p = self.receive()
+        with patch("time.time", return_value=1796043500):
+            p = self.receive()
         self.allocate(p, 100)
         key = self.order(p, 100, now=1796043600)
         self.assertEqual(self.view()["picking"][0]["qty"], 100)
@@ -450,7 +451,8 @@ class Stock(Base):
         self.assertEqual(self.view()["shipped"], 24)
 
     def test_payment(self):
-        p = self.receive(460)
+        with patch("time.time", return_value=1796111800):
+            p = self.receive(460)
         self.allocate(p, 460)
         self.call("tariff", service="unit", price=3000, now=1796111900)
         key = self.order(p, 460, now=1796111950)
