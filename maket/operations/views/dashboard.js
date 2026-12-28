@@ -48,6 +48,8 @@ function reviewFbs() {
   const rows = data.fbsReviews.filter(selected);
   if (!rows.length) return '';
   const reason = {
+    local_cancel: 'Площадка подтвердила сдачу после местной отмены.',
+    late_order: 'Заказ создан после сдачи. Проверьте резерв. Списания пока нет.',
     stock: 'Сверить остаток и резерв. Списания пока нет.',
     product: 'Сверить артикул. Списание и расчёт отложены.',
     tariff: 'Проверить тариф и скидку на дату сдачи. Начисления пока нет.',

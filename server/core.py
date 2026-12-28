@@ -100,10 +100,48 @@ def connect(create=False):
     return db
 
 
+def fbs_inventory(db):
+    """Report only internal IDs, never external references or account credentials."""
+    groups, opened, conflicts = {}, [], []
+    for key, kind, raw in db.execute(
+        "SELECT id,kind,data FROM records WHERE kind IN ('job','receipt') "
+        "AND json_extract(data,'$.mode')='fbs' ORDER BY id"
+    ):
+        row = json.loads(raw)
+        if kind == "receipt":
+            identity = (row.get("market"), row.get("seller"), row.get("reference"))
+        else:
+            identity = (row.get("market"), row.get("shop"), row.get("ref"))
+            if row["state"] not in ("sent", "cancelled"):
+                opened.append(
+                    dict(
+                        id=key,
+                        state=row["state"],
+                        qty=sum(line["qty"] for line in row["lines"]),
+                    )
+                )
+            # An imported movement may coexist with its cancelled reservation.
+            if row["state"] == "cancelled":
+                kind = "cancelled"
+        if not all(isinstance(part, str) and part for part in identity):
+            conflicts.append([key])
+        else:
+            groups.setdefault((kind, *identity), []).append(key)
+    conflicts.extend(ids for ids in groups.values() if len(ids) > 1)
+    return dict(openJobs=opened, conflicts=conflicts)
+
+
 def init():
     os.umask(0o077)
     database().parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with closing(connect(True)) as db:
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='records'"
+        ).fetchone():
+            conflict(
+                not fbs_inventory(db)["conflicts"],
+                "Конфликт записей ФБС. Выполни python -m server check-fbs",
+            )
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(Path(__file__).with_name("schema.sql").read_text())
 

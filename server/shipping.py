@@ -39,22 +39,6 @@ def allocate(
     return a["id"]
 
 
-@action
-def reconcile(
-    w: Work,
-    position: Id,
-    market: Market,
-    reported: Count,
-    status: Literal["listed", "offline", "absent", "unknown"],
-):
-    own(w, position)
-    w.shop(w.me, market)
-    a = allocation(w, position, market)
-    check(status == "unknown" or (reported > 0) == (status == "listed"))
-    a.update(reported=reported, status=status, checked=w.now)
-    return a["id"]
-
-
 class Selection(Strict):
     position: Id
     qty: Qty
@@ -66,51 +50,23 @@ def shipment(
     w: Work,
     shop: Id,
     market: Market,
-    mode: Literal["fbs", "fbo"],
+    mode: Literal["fbo"],
     lines: Annotated[list[Selection], Field(min_length=1, max_length=100)],
     destination: Text | None = None,
     ref: Text | None = None,
 ):
-    if mode == "fbs":
-        require(w.lead)
-        check(ref)
-        conflict(
-            not any(
-                r["mode"] == mode
-                and r["market"] == market
-                and r.get("shop") == shop
-                and r["reference"] == ref
-                for r in w.of("receipt").values()
-            ),
-            "Отгрузка уже учтена",
-        )
-    else:
-        require(w.me == shop)
-        check(ref is None, "Номер заявки присвоит склад")
+    require(w.me == shop)
+    check(ref is None, "Номер заявки присвоит склад")
     w.shop(shop, market)
     check(len(set(x.position for x in lines)) == len(lines))
-    check((mode == "fbo") == bool(destination), "Укажи направление ФБО")
-    conflict(
-        ref is None
-        or not any(
-            (j["shop"], j["market"], j["mode"], j["ref"]) == (shop, market, mode, ref)
-            for j in w.of("job").values()
-        ),
-        "Этот номер уже записан. Сверь исходную заявку",
-    )
+    check(destination, "Укажи направление ФБО")
     rows = []
     for x in lines:
         p = w.get("position", x.position)
         require(p["holder"] == shop)
         a = allocation(w, x.position, market)
-        if mode == "fbs":
-            conflict(not x.held and x.qty <= a["listed"], "Проверь выделенное на ФБС")
-            a["listed"] -= x.qty
-            a.pop("reported", None)
-            a.pop("status", None)
-        else:
-            conflict(x.held <= min(a["held"], x.qty), "Проверь отложенное на ФБО")
-            a["held"] -= x.held
+        conflict(x.held <= min(a["held"], x.qty), "Проверь отложенное на ФБО")
+        a["held"] -= x.held
         rows.append(
             dict(
                 position=x.position,
@@ -129,13 +85,12 @@ def shipment(
         ref=ref,
         destination=destination,
         mode=mode,
-        state="ordered" if mode == "fbs" else "pending",
+        state="pending",
         lines=rows,
         cancellation=False,
         history=[],
     )
-    if mode == "fbo":
-        w.get("job", key).update(ref="ФБО-" + key[:12].upper(), internal=True)
+    w.get("job", key).update(ref="ФБО-" + key[:12].upper(), internal=True)
     for x in lines:
         balance(w, w.get("position", x.position))
     return key

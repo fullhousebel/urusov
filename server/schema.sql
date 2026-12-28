@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS records(
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, data TEXT NOT NULL CHECK(json_valid(data))
 );
 CREATE INDEX IF NOT EXISTS by_kind ON records(kind);
+-- External identity survives changes of local user or warehouse assignment.
+CREATE UNIQUE INDEX IF NOT EXISTS unique_fbs_receipt ON records(
+ json_extract(data,'$.market'), json_extract(data,'$.seller'),
+ json_extract(data,'$.mode'), json_extract(data,'$.reference')
+) WHERE kind='receipt' AND json_extract(data,'$.mode')='fbs';
 CREATE TABLE IF NOT EXISTS photos(
  id TEXT PRIMARY KEY, batch TEXT NOT NULL REFERENCES records(id), data BLOB NOT NULL
 );

@@ -196,39 +196,64 @@ INVALID = (
 )
 
 
-def discover_fbs(api, existing, attempted, unresolved):
+def discover_fbs(api, existing, attempted, unresolved, posted):
+    """One pass per reference, including legacy reservations missing from the list."""
     counts = Counter()
     ozon = api.account.market == "Ozon"
     if ozon:
         refs = facts.ozon_postings(api)
     else:
         api.orders = facts.wb_orders(api)
-        refs = facts.wb_statuses(
-            api, [ref for ref in api.orders if ref not in existing]
-        )
+        refs = facts.wb_statuses(api, list(api.orders))
+
+    # A local cancellation releases a reservation. Only the API can rule out
+    # handover. Never re-open historical manual postings or confirmed cancellations.
+    for ref, job in existing.items():
+        if (
+            not job.get("discovered")
+            and not job.get("cancelSeen")
+            and (
+                job["state"] != "sent"
+                or (job.get("source") == "api" and job["sent"] >= api.start)
+            )
+        ):
+            refs.setdefault(ref, None)
+
     for ref, status in refs.items():
-        if ref in existing:
-            known = existing[ref]
-            # Older locally-entered records are reconciled below. For an
-            # imported receipt only a later cancellation needs another GET.
-            if not known.get("discovered") or known.get("cancelSeen"):
+        known = existing.get(ref)
+        if known:
+            if known.get("cancelSeen") or (
+                known["state"] == "sent" and known.get("source") != "api"
+            ):
                 continue
-            if status != "cancelled":
+            if known.get("discovered") and status != "cancelled":
+                # A local number alone is not a replay after a shop or warehouse move.
+                if (ref, known["id"]) not in posted:
+                    counts["review"] += 1
+                    continue
                 if ref not in unresolved:
                     counts["duplicate"] += 1
                 continue
         try:
-            attempted.add(ref)
             fact = facts.ozon_fbs(api, ref) if ozon else facts.wb_fbs(api, ref, status)
-            if ozon and fact is not None:
+            if ozon and status is not None and fact is not None:
                 check(fact.cancelled == (status == "cancelled"))
             if fact is None:
                 result = "pending"
-            elif fact.accepted and fact.accepted < api.start:
+            elif fact.accepted is not None and fact.accepted < api.start:
+                # The same cutoff applies to direct legacy lookups and discovery.
+                # Already recorded facts can still be reconciled from stored evidence.
+                if known and known["state"] not in ("sent", "cancelled"):
+                    review(api.account, known["id"])
+                    counts["review"] += 1
                 continue
             else:
+                attempted.add(ref)
                 result = import_fbs(api.account, fact)
         except INVALID:
+            attempted.add(ref)
+            if known:
+                review(api.account, known["id"])
             result = "review"
         counts[result] += 1
     return counts
@@ -287,17 +312,23 @@ def sync(account):
             and j["shop"] == account.user
             and not j.get("parentJob")
         ]
-        existing = {j["ref"]: j for j in local if j["mode"] == "fbs"}
-        unresolved = {
-            r["reference"]: r["id"]
+        existing = {}
+        for j in local:
+            if j["mode"] == "fbs" and (
+                j["state"] != "cancelled" or j["ref"] not in existing
+            ):
+                existing[j["ref"]] = j
+        receipts = [
+            r
             for r in w.of("receipt").values()
-            if r.get("issues")
-            and r["shop"] == w.me
-            and r["mode"] == "fbs"
+            if r["mode"] == "fbs"
+            and r.get("shop") == w.me
             and r["market"] == account.market
             and r["seller"] == account.seller
             and r["warehouse"] == account.warehouse
-        }
+        ]
+        posted = {(r["reference"], r["posted"]) for r in receipts if r["posted"]}
+        unresolved = {r["reference"]: r["id"] for r in receipts if r.get("issues")}
         reserved = {
             j.get("externalRef", j["ref"])
             for j in local
@@ -311,25 +342,16 @@ def sync(account):
             and j["state"] not in ("sent", "cancelled")
         ]
         jobs = [
-            (j["id"], j["mode"], j["ref"])
+            (j["id"], j["ref"])
             for j in local
-            if not j.get("internal")
-            and not j.get("discovered")
-            and j["state"] != "cancelled"
-            and (
-                j["state"] != "sent"
-                or (
-                    j.get("source") == "api"
-                    and j["mode"] == "fbs"
-                    and not j.get("cancelSeen")
-                    and j["sent"] >= api.start
-                )
-            )
+            if j["mode"] == "fbo"
+            and not j.get("internal")
+            and j["state"] not in ("sent", "cancelled")
         ]
     counts = Counter()
     attempted = set()
     try:
-        counts.update(discover_fbs(api, existing, attempted, unresolved))
+        counts.update(discover_fbs(api, existing, attempted, unresolved, posted))
     except INVALID:
         counts["review"] += 1
     if pending:
@@ -337,22 +359,17 @@ def sync(account):
             counts.update(discover_fbo(api, reserved, min(pending)))
         except INVALID:
             counts["review"] += 1
-    for key, mode, ref in jobs:
-        if mode == "fbs":
-            attempted.add(ref)
+    for key, ref in jobs:
         try:
-            if account.market == "Ozon":
-                fact = (facts.ozon_fbs if mode == "fbs" else facts.ozon_fbo)(api, ref)
-            else:
-                fact = (
-                    facts.wb_fbs(api, ref)
-                    if mode == "fbs"
-                    else facts.wb_fbo(api, ref, key)
-                )
+            fact = (
+                facts.ozon_fbo(api, ref)
+                if account.market == "Ozon"
+                else facts.wb_fbo(api, ref, key)
+            )
             result = (
                 "pending"
                 if fact is None
-                else record_fact(account, key, mode, ref, fact)
+                else record_fact(account, key, "fbo", ref, fact)
             )
         except INVALID:
             review(account, key)

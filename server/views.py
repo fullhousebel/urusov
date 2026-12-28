@@ -290,7 +290,8 @@ def snapshot(w):
                     ref=r["reference"],
                     qty=qty,
                     sent=r["accepted"],
-                    issues=r["issues"],
+                    issues=(["local_cancel"] if r.get("cancelledJob") else [])
+                    + r["issues"],
                     cancelled=bool(r.get("cancelSeen")),
                 )
             )

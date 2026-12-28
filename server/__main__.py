@@ -1,14 +1,23 @@
 import getpass
+import sqlite3
 import sys
+from contextlib import closing
 
 from . import documents
 from .accounts import bootstrap, reissue_owner
-from .core import Problem, init, transaction
+from .core import Problem, database, dump, fbs_inventory, init, transaction
 
 
 def main():
     if sys.argv[1:] == ["init"]:
         init()
+    elif sys.argv[1:] == ["check-fbs"]:
+        with closing(sqlite3.connect(database().as_uri() + "?mode=ro", uri=True)) as db:
+            report = fbs_inventory(db)
+        print(dump(report))
+        if report["conflicts"]:
+            sys.exit(1)
+        return
     elif len(sys.argv) == 3 and sys.argv[1] in ("documents", "check-documents"):
         bundle = documents.load(sys.argv[2])
         if sys.argv[1] == "documents":
@@ -28,7 +37,7 @@ def main():
                 reissue_owner(db, password)
     else:
         sys.exit(
-            "python -m server init | owner | reissue-owner (только из консоли) | check-documents FILE | documents FILE"
+            "python -m server init | check-fbs | owner | reissue-owner (только из консоли) | check-documents FILE | documents FILE"
         )
     print("Готово")
 

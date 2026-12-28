@@ -25,6 +25,15 @@ SIZES = (
 )
 
 
+def activated_session(db, user):
+    docs = documents.current(db, user)
+    documents.record(
+        core.Work(db, user),
+        {key: choice(docs[key], status) for key, status in documents.REQUIRED.items()},
+    )
+    return accounts.session(db, user, int(time.time()))
+
+
 def sessions():
     """No login or password needed for synthetic, already activated role fixtures."""
     tokens = {}
@@ -37,15 +46,7 @@ def sessions():
                 (core.uid(), role, "unused", role, core.dump(shops)),
             )
         for user, role in db.execute("SELECT id,role FROM users").fetchall():
-            docs = documents.current(db, user)
-            documents.record(
-                core.Work(db, user),
-                {
-                    key: choice(docs[key], status)
-                    for key, status in documents.REQUIRED.items()
-                },
-            )
-            tokens[role] = accounts.session(db, user, int(time.time()))
+            tokens[role] = activated_session(db, user)
     return tokens
 
 
@@ -103,6 +104,7 @@ def audit(origin, _first):
             "UPDATE users SET shops=? WHERE id=?",
             (core.dump({"Ozon": "Магазин"}), fixture.a),
         )
+        tokens["ozon_seller"] = activated_session(db, fixture.a)
     fixture.receive(4)
     account = setup(
         dict(shop=fixture.a, market="Ozon", lines=fixture.view()["positions"][0:1])
@@ -203,6 +205,7 @@ def audit(origin, _first):
             billText(r).includes('стоимость уточняется'))""")
         sweep(page, "FBS report", modal=True, last='dialog [data-act="go:orders"]')
         click("Закрыть")
+        assert page.evaluate("!shipments('fbs').includes('Добавить заказ')")
         # Exercise the real card and dialog with long, synthetic display strings.
         page.set_viewport_size(dict(width=320, height=568))
         amount = page.locator(".finance-card strong")
@@ -238,6 +241,28 @@ def audit(origin, _first):
         sweep(page, "New user", modal=True, last="dialog form button[type=submit]")
         click("Закрыть")
         page.locator("dialog").wait_for(state="hidden")
+        enter("ozon_seller", "Выбор площадки")
+        choose_market(page)
+        hero = page.locator(".main-photo")
+        assert "Сегодня отгружено ФБС" in hero.inner_text()
+        assert hero.locator("strong").inner_text() == "6 пар"
+        assert not page.locator('[data-act="go:orders"]').count()
+        hero.click()
+        page.locator("dialog summary").click()
+        text = page.locator("dialog").inner_text()
+        for label in ("Сегодня", "С понедельника", "С начала месяца", "По дням"):
+            assert label in text
+        for label in (
+            "Требуют сверки",
+            "Заказы ФБС",
+            "К сборке",
+            "В пути",
+            "Добавить заказ",
+        ):
+            assert label not in text
+        assert text.count("6 пар") == 4
+        sweep(page, "Seller confirmed handover", modal=True)
+        click("Закрыть")
         enter("seller", "Выбор площадки")
         assert page.locator(".market-tile").count() == 1
         sweep(page, "Single store", last=".hub-foot .item")
@@ -247,6 +272,7 @@ def audit(origin, _first):
         click("Главная")
         page.get_by_role("heading", name="Главная").wait_for()
         sweep(page, "Wildberries")
+        assert page.locator(".main-photo strong").inner_text() == "0 пар"
         assert page.evaluate("[0,1,2,11,21,24].map(pairs)") == [
             "0 пар",
             "1 пара",

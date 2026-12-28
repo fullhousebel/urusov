@@ -178,6 +178,8 @@ def post(w, account, key, mode, ref, fact):
             reference=fact.reference,
             **evidence,
         )
+        if mode == "fbs":
+            w.get("receipt", rid)["shop"] = w.me
         if fact.cancelled:
             posted["cancelSeen"] = w.now
             w.get("receipt", rid)["cancelSeen"] = w.now
@@ -243,17 +245,19 @@ def _stock_lines(w, receipt, job):
 
 def _settle_fbs(w, account, r):
     """The receipt owns the quantity. Billing and inventory can finish independently."""
+    job = w.get("job", r["job"]) if r["job"] else None
+    # A later reservation cannot prove ownership of stock at handover.
+    late_order = not r["posted"] and job and job["at"] > r["accepted"]
+    issues = ["late_order"] if late_order else []
     if "items" not in r:
         if any(sku not in account.products for sku, _ in r["quantities"]):
-            r["issues"] = ["product"]
+            r["issues"] = issues + ["product"]
             return
         r["items"] = [
             dict(**account.products[sku].model_dump(), qty=qty)
             for sku, qty in r["quantities"]
         ]
-    issues = []
-    job = w.get("job", r["job"]) if r["job"] else None
-    if not r["posted"]:
+    if not r["posted"] and not late_order:
         try:
             lines, listings = _stock_lines(w, r, job)
             # Even a pre-existing lot imbalance must not erase the API evidence.
@@ -277,6 +281,15 @@ def _settle_fbs(w, account, r):
                 job = w.get("job", key)
                 job["at"] = r["accepted"]
                 r["job"] = key
+                if r.get("cancelledJob"):
+                    job["history"].append(
+                        dict(
+                            step="local_cancel_conflict",
+                            by="api",
+                            at=w.now,
+                            previous=r["cancelledJob"],
+                        )
+                    )
             for allocation, used in listings:
                 allocation["listed"] -= used
                 allocation.pop("reported", None)
@@ -329,7 +342,7 @@ def validate_units(fact):
     )
 
 
-def _accepted_fbs(w, account, fact, job, previous):
+def _accepted_fbs(w, account, fact, job, previous, cancelled):
     validate_units(fact)
     check(type(fact.accepted) is int and 0 < fact.accepted <= w.now)
     quantities = sorted([s, q] for s, q in fact.quantities)
@@ -344,9 +357,7 @@ def _accepted_fbs(w, account, fact, job, previous):
         r = previous
     else:
         if job:
-            conflict(
-                job["state"] not in ("sent", "cancelled") and job["at"] <= fact.accepted
-            )
+            conflict(job["state"] != "sent" and not job.get("received"))
             job["received"] = True
         key = w.new(
             "receipt",
@@ -363,6 +374,10 @@ def _accepted_fbs(w, account, fact, job, previous):
             posted=None,
         )
         r = w.get("receipt", key)
+        if cancelled:
+            # Keep the cancelled row intact, including its original lines/history.
+            # The released reserve is no longer available for a direct debit.
+            r["cancelledJob"] = cancelled["id"]
     late = fact.cancelled and not r.get("cancelSeen")
     if late:
         r["cancelSeen"] = w.now
@@ -413,10 +428,13 @@ def import_fbs(account, fact, expected=None):
             return all(r[k] == v for k, v in identity.items())
 
         jobs = [j for j in w.of("job").values() if same(j)]
-        conflict(len(jobs) <= 1)
-        job = jobs[0] if jobs else None
+        active = [j for j in jobs if j["state"] != "cancelled"]
+        cancelled = [j for j in jobs if j["state"] == "cancelled"]
+        conflict(len(active) <= 1 and len(cancelled) <= 1)
+        job = next(iter(active), None)
+        prior = next(iter(cancelled), None)
         if expected is not None:
-            require(job and job["id"] == expected)
+            require(any(j["id"] == expected for j in jobs))
         receipts = [
             r
             for r in w.of("receipt").values()
@@ -427,20 +445,47 @@ def import_fbs(account, fact, expected=None):
         ]
         conflict(len(receipts) <= 1)
         previous = receipts[0] if receipts else None
+        if previous and previous["accepted"] is None:
+            # Older confirmed cancellations carry the shop only on the linked job.
+            if previous["job"]:
+                conflict(prior and previous["job"] == prior["id"])
+            conflict(
+                previous.get("warehouse", account.warehouse) == account.warehouse
+                and previous.get("shop", w.me) == w.me
+                and fact.cancelled
+                and fact.accepted is None
+                and not fact.quantities
+                and not fact.boxes
+            )
+            return "duplicate"
         if previous and "issues" not in previous:
-            # Previously posted receipts and early cancellations keep their old format.
+            # Previously posted receipts keep their old format.
             conflict(job and job["id"] == previous["job"])
             return post(w, account, job["id"], "fbs", fact.reference, fact)
         if any(same(r) for r in w.of("market_cancel").values()):
             conflict(fact.cancelled and fact.accepted is None)
             return "duplicate"
         if fact.accepted is not None:
-            return _accepted_fbs(w, account, fact, job, previous)
+            return _accepted_fbs(w, account, fact, job, previous, prior)
         check(fact.cancelled and not fact.quantities and not fact.boxes)
         conflict(not previous)
         if job:
             return post(w, account, job["id"], "fbs", fact.reference, fact)
-        key = w.new("market_cancel", **identity)
+        key = w.new(
+            "receipt",
+            market=account.market,
+            seller=account.seller,
+            warehouse=account.warehouse,
+            shop=w.me,
+            mode="fbs",
+            reference=fact.reference,
+            accepted=None,
+            quantities=[],
+            boxes=[],
+            job=None,
+            posted=None,
+            cancelSeen=w.now,
+        )
         w.save("market_cancel", key, None, None)
         return "cancelled"
 

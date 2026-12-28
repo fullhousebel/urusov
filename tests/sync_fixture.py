@@ -8,8 +8,59 @@ from unittest.mock import patch
 
 from server import market_sync
 from server.acceptance import Fact, record_fact
-from server.core import transaction
+from server.core import Work, conflict, transaction
 from server.shop_names import bind
+from server.stock import item, verify_lots
+
+
+def legacy_order(lead, shop, position, qty, ref="123", market="Ozon", now=None):
+    """Seed a historical reservation directly. Production has no FBS creation command."""
+    with transaction() as db:
+        w = Work(db, lead, now)
+        conflict(
+            not any(
+                j["ref"] == ref
+                and j["market"] == market
+                and j["shop"] == shop
+                and j["mode"] == "fbs"
+                for j in w.of("job").values()
+            )
+        )
+        p = w.get("position", position)
+        a = next(
+            a
+            for a in w.of("allocation").values()
+            if a["position"] == position and a["market"] == market
+        )
+        assert p["holder"] == shop and a["listed"] >= qty
+        a["listed"] -= qty
+        a.pop("reported", None)
+        a.pop("status", None)
+        key = w.new(
+            "job",
+            shop=shop,
+            market=market,
+            mode="fbs",
+            ref=ref,
+            destination=None,
+            state="ordered",
+            history=[],
+            cancellation=False,
+            lines=[
+                dict(
+                    position=position,
+                    qty=qty,
+                    fromHeld=0,
+                    owner=p["owner"],
+                    lot=p["lot"],
+                    returned=0,
+                    **item(p),
+                )
+            ],
+        )
+        verify_lots(w)
+        w.save("shipment", key, None, None)
+        return key
 
 
 def setup(job, seller="123456"):

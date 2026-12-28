@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -10,11 +11,12 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from server import market_sync as worker
+from server.__main__ import main
 from server.acceptance import Fact, record_fact
-from server.core import ACTIONS, Problem, transaction
+from server.core import ACTIONS, Problem, init, transaction
 from server.market_facts import stamp
 from tests import test_live
-from tests.sync_fixture import ozon_item, setup
+from tests.sync_fixture import legacy_order, ozon_item, setup
 
 O, WB = test_live.MARKETS
 SELLERS = {O: "123456", WB: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}
@@ -38,18 +40,20 @@ class Acceptance(test_live.Base):
     def prepare(self, mode="fbs", market=O, n=10):
         if mode == "fbs":
             self.allocate(self.p, n, market=market)
-        self.key = self.call(
-            "shipment",
-            self.a if mode == "fbo" else self.lead,
-            shop=self.a,
-            market=market,
-            mode=mode,
-            ref="123" if mode == "fbs" else None,
-            destination="Склад" if mode == "fbo" else None,
-            lines=[dict(position=self.p, qty=n)],
-            now=BEFORE - 10,
-        )
-        if mode == "fbo":
+            self.key = legacy_order(
+                self.lead, self.a, self.p, n, market=market, now=BEFORE - 10
+            )
+        else:
+            self.key = self.call(
+                "shipment",
+                self.a,
+                shop=self.a,
+                market=market,
+                mode=mode,
+                destination="Склад",
+                lines=[dict(position=self.p, qty=n)],
+                now=BEFORE - 10,
+            )
             # Historical jobs carried the external order ID as ref before discovery.
             with transaction() as db:
                 db.execute(
@@ -77,6 +81,180 @@ class Acceptance(test_live.Base):
             patch.object(worker.Reader, "_request", side_effect=read),
         ):
             return dict(worker.sync(self.account))
+
+    def test_local_cancel_then_handover_with_unavailable_stock(self):
+        self.prepare()
+        self.call("progress", key=self.key, step="cancel", expected="ordered")
+        old = self.view()["jobs"][0]
+        self.routes["/v4/posting/fbs/list"] = dict(
+            has_next=False, postings=[self.fbs["result"]]
+        )
+        for _ in range(2):
+            self.assertEqual(self.sync(), {"review": 1})
+            lead = self.view()
+            self.assertEqual(lead["jobs"], [old])
+            self.assertEqual(lead["shipped"], 10)
+            self.assertEqual(lead["fbsReviews"][0]["issues"], ["local_cancel", "stock"])
+            self.assertEqual(self.view(self.a)["unpostedFbs"][0]["sent"], BEFORE)
+            self.assertEqual(self.statement(), [("2025-12", 10, 30000)])
+            self.assertEqual(self.free(), 100)
+
+    def test_local_cancel_then_handover_relist_and_late_cancel(self):
+        self.discovery()
+        self.allocate(self.p, 6)
+        key = legacy_order(
+            self.lead, self.a, self.p, 6, ref="100-20-1", now=BEFORE - 10
+        )
+        self.call(
+            "progress",
+            key=key,
+            expected="ordered",
+            step="cancel",
+            relist=True,
+            now=BEFORE - 5,
+        )
+        old = self.view()["jobs"][0]
+        # Even if the list omits the reservation, a direct lookup can prove delivery.
+        listing = self.routes["/v4/posting/fbs/list"]
+        with patch.dict(listing, postings=[]):
+            self.assertEqual(self.sync(), {"accepted": 1})
+        self.assertEqual(self.sync(), {"duplicate": 1})
+        self.fbs["result"].update(
+            status="cancelled", cancellation={"cancelled_after_ship": True}
+        )
+        self.assertEqual(self.sync(), {"late_cancel": 1})
+        self.assertEqual(self.sync(), {})
+        lead = self.view()
+        self.assertEqual(len(lead["jobs"]), 2)
+        self.assertIn(old, lead["jobs"])
+        job = next(j for j in lead["jobs"] if j["state"] == "sent")
+        self.assertEqual(job["history"][0]["previous"], key)
+        self.assertEqual(lead["shipped"], 6)
+        self.assertEqual(lead["positions"][-1]["physical"], 94)
+        self.assertEqual(lead["positions"][-1]["free"], 94)
+        self.assertEqual(self.statement(), [("2025-12", 6, 18000)])
+        init()
+
+    def test_legacy_and_new_orders_share_inclusive_cutoff(self):
+        self.prepare()
+        self.account.import_from = "2026-01-01T00:00:00+03:00"
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.statement(), [])
+        self.assertEqual(self.view()["positions"][0]["ordered"], 10)
+        self.fbs["result"]["fact_delivery_date"] = self.account.import_from
+        self.assertEqual(self.sync(), {"accepted": 1})
+        self.assertEqual(self.sync(), {"duplicate": 1})
+        self.assertEqual(self.statement(), [("2026-01", 10, 30000)])
+        self.assertEqual(self.view()["jobs"][0]["sent"], AFTER)
+
+    def test_late_order_holds_reserve_without_hiding_handover(self):
+        self.discovery()
+        self.allocate(self.p, 8)
+        key = legacy_order(self.lead, self.a, self.p, 6, ref="100-20-1")
+        for _ in range(2):
+            self.assertEqual(self.sync(), {"review": 1})
+            lead = self.view()
+            self.assertEqual(lead["fbsReviews"][0]["issues"], ["late_order"])
+            self.assertEqual(lead["shipped"], 6)
+            self.assertEqual(self.statement(), [("2025-12", 6, 18000)])
+            position = lead["positions"][-1]
+            self.assertEqual(
+                (position["physical"], position["ordered"], position["free"]),
+                (100, 6, 92),
+            )
+            self.assertFalse(lead["picking"])
+            seller = self.view(self.a)
+            self.assertFalse(seller["jobs"])
+            self.assertNotIn("fbsReviews", seller)
+            self.assertEqual(seller["unpostedFbs"][0]["sent"], BEFORE)
+        with self.assertRaises(Problem):
+            self.call("progress", key=key, step="cancel", expected="ordered")
+
+    def test_earlier_actual_time_is_preserved_even_without_price(self):
+        self.prepare()
+        earlier = "2025-12-31T20:00:00Z"
+        self.fbs["result"]["fact_delivery_date"] = earlier
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.statement(), [("2025-12", 10, 0)])
+        self.assertEqual(
+            self.view()["fbsReviews"][0]["issues"], ["late_order", "tariff"]
+        )
+        self.assertEqual(self.view(self.a)["unpostedFbs"][0]["sent"], stamp(earlier))
+        self.fbs["result"]["fact_delivery_date"] = "2025-12-31T20:59:59Z"
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.view(self.a)["unpostedFbs"][0]["sent"], stamp(earlier))
+
+    def test_relinked_seller_does_not_duplicate_receipt(self):
+        self.discovery()
+        self.assertEqual(self.sync(), {"accepted": 1})
+        new = self.member()
+        with transaction() as db:
+            db.execute("UPDATE shop_bindings SET uid=? WHERE uid=?", (new, self.a))
+        self.account.user = new
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.view(new)["unpostedFbs"], [])
+        self.assertEqual(self.view(new)["jobs"], [])
+        self.assertEqual(self.view()["shipped"], 6)
+        self.assertEqual(self.statement(), [("2025-12", 6, 18000)])
+
+    def test_same_number_at_new_warehouse_is_not_a_replay(self):
+        self.discovery()
+        self.assertEqual(self.sync(), {"accepted": 1})
+        self.account.warehouse = 888
+        self.fbs["result"]["delivery_method"]["warehouse_id"] = 888
+        self.assertEqual(self.sync(), {"review": 1})
+        self.assertEqual(self.view()["positions"][-1]["physical"], 94)
+        self.assertEqual(self.statement(), [("2025-12", 6, 18000)])
+
+    def test_new_posting_before_start_is_not_backfilled(self):
+        self.discovery()
+        self.account.import_from = "2026-01-01T00:00:00+03:00"
+        self.assertEqual(self.sync(), {})
+        self.assertEqual(self.statement(), [])
+        self.assertEqual(self.view()["positions"][-1]["physical"], 100)
+        self.fbs["result"]["fact_delivery_date"] = self.account.import_from
+        self.assertEqual(self.sync(), {"accepted": 1})
+        self.assertEqual(self.statement(), [("2026-01", 6, 18000)])
+
+    def test_inventory_and_unique_external_identity(self):
+        self.prepare()
+
+        def inventory(status):
+            output = io.StringIO()
+            with patch("sys.argv", ["server", "check-fbs"]), redirect_stdout(output):
+                if status:
+                    with self.assertRaises(SystemExit) as exc:
+                        main()
+                    self.assertEqual(exc.exception.code, status)
+                else:
+                    main()
+            return json.loads(output.getvalue())
+
+        self.assertEqual(
+            inventory(0),
+            dict(openJobs=[dict(id=self.key, state="ordered", qty=10)], conflicts=[]),
+        )
+        self.assertEqual(self.sync(), {"accepted": 1})
+        duplicate = """INSERT INTO records SELECT 'copy',kind,
+                  json_set(data,'$.id','copy','$.shop','other','$.warehouse',123)
+                  FROM records WHERE kind='receipt'"""
+        with transaction() as db:
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute(duplicate)
+            # Simulate a pre-index installation with conflicting evidence.
+            db.execute("DROP INDEX unique_fbs_receipt")
+            db.execute(duplicate)
+            ids = [
+                row[0]
+                for row in db.execute(
+                    "SELECT id FROM records WHERE kind='receipt' ORDER BY id"
+                )
+            ]
+        expected = dict(openJobs=[], conflicts=[ids])
+        self.assertEqual(inventory(1), expected)
+        with self.assertRaises(Problem):
+            init()
+        self.assertEqual(inventory(1), expected)
 
     def test_midnight_old_discount_and_tariff(self):
         self.prepare()
@@ -106,7 +284,8 @@ class Acceptance(test_live.Base):
             None,
             "2025-12-31",
             "2025-12-31T20:59:59",
-            "2025-12-31T20:00:00Z",
+            # A real earlier handover is valid (covered by the late-order regression).
+            "2025-12-31T20:00:00+99:00",
             "2099-01-01T00:00:00Z",
         ):
             item.update(fact_delivery_date=date)
@@ -386,7 +565,12 @@ class Acceptance(test_live.Base):
             db.execute(
                 "UPDATE records SET data=json_remove(data,'$.source') WHERE kind='job'"
             )
+        self.routes["/v4/posting/fbs/list"] = dict(
+            has_next=False, postings=[self.fbs["result"]]
+        )
+        old = self.view()["jobs"]
         self.assertEqual(self.sync(), {})
+        self.assertEqual(self.view()["jobs"], old)
         with self.assertRaises(Problem):
             record_fact(self.account, self.key, "fbs", "123", fact)
         self.assertEqual(self.view()["shipped"], 10)
@@ -539,6 +723,7 @@ class Acceptance(test_live.Base):
 
     def test_seller_cannot_create_or_mutate_fbs(self):
         self.discovery()
+        self.assertNotIn("reconcile", ACTIONS)
         args = dict(
             shop=self.a,
             market=O,
@@ -549,7 +734,9 @@ class Acceptance(test_live.Base):
         self.allocate(self.p, 10)
         with self.assertRaises(Problem):
             self.call("shipment", self.a, **args)
-        key = self.call("shipment", **args)
+        with self.assertRaises(Problem):
+            self.call("shipment", **args)
+        key = legacy_order(self.lead, self.a, self.p, 6, ref=args["ref"])
         self.assertFalse(self.view(self.a)["jobs"])
         with self.assertRaises(Problem):
             self.call("progress", self.a, key=key, step="cancel", expected="ordered")

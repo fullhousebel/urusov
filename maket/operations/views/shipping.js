@@ -6,43 +6,36 @@ const stages = {
   sent: 'Отгружена',
   cancelled: 'Отменена',
 };
-function newJob(mode, id) {
-  const fbo = mode === 'fbo';
-  const rows = data.positions.filter(
-    (p) => p.holder === id && (fbo ? p.free + alloc(p).held : alloc(p).listed),
-  );
+function newSupply() {
+  const id = me().id;
+  const rows = data.positions.filter((p) => p.holder === id && p.free + alloc(p).held);
   if (!rows.length) return sheet('Пока нет товара', cta('go:stock', 'К остаткам'));
   sheet(
-    (fbo ? 'Заявка ФБО' : 'Заказ ФБС') + ' · ' + market,
+    'Заявка ФБО · ' + market,
     op(
-      fbo ? 'Подать заявку' : 'Записать заказ',
+      'Подать заявку',
       'shipment',
-      { market, mode, shop: id },
-      (fbo
-        ? input(
-            'destination',
-            'Склад назначения',
-            'text',
-            '',
-            false,
-            'placeholder="Точное название на площадке"',
-          )
-        : input('ref', market === 'Ozon' ? 'Номер отправления Ozon' : 'ID задания WB')) +
+      { market, mode: 'fbo', shop: id },
+      input(
+        'destination',
+        'Склад назначения',
+        'text',
+        '',
+        false,
+        'placeholder="Точное название на площадке"',
+      ) +
         rows
           .map((p) =>
             card(
               positionLabel(p) +
                 pair('Владелец', nameOf(p.owner)) +
-                (fbo
-                  ? pair('Свободно / отложено', p.free + ' / ' + alloc(p).held)
-                  : pair('В продаже', alloc(p).listed)) +
+                pair('Свободно / отложено', p.free + ' / ' + alloc(p).held) +
                 num(p.id, 'Всего шт', 0, 0) +
-                (fbo ? num('h' + p.id, 'Из них уже отложено', 0, 0) : ''),
+                num('h' + p.id, 'Из них уже отложено', 0, 0),
             ),
           )
           .join(''),
       (f) => ({
-        ...(fbo ? {} : { ref: f.ref }),
         destination: f.destination || null,
         lines: rows
           .filter((p) => +f[p.id] || +f['h' + p.id])
@@ -67,6 +60,8 @@ function jobCard(j) {
         ? pair('Услуги', rub(j.invoice.total)) +
           pair(fbo ? 'Оплата сразу' : 'Рекомендуемая оплата', j.invoice.due)
         : pair('Услуги', 'Стоимость уточняется'));
+    if (!fbo && j.history?.some((h) => h.step === 'local_cancel_conflict'))
+      controls += '<small>Сдача подтверждена площадкой после местной отмены.</small>';
     if (!fbo)
       controls +=
         j.lateCancel || j.cancelSeen
@@ -146,18 +141,7 @@ function shipments(mode) {
           ),
         )
       : '';
-  const create = lead()
-    ? fbo
-      ? ''
-      : btn('Добавить заказ', () =>
-          sheet(
-            'Магазин',
-            list(shops(), (p) => btn(shop(p.id), () => newJob(mode, p.id))),
-          ),
-        )
-    : market && fbo
-      ? btn('Новая заявка', () => newJob(mode, me().id))
-      : '';
+  const create = !lead() && market && fbo ? btn('Новая заявка', newSupply) : '';
   const done = (j) => ['sent', 'cancelled'].includes(j.state);
   return (
     title(fbo ? 'Поставки ФБО' : 'Заказы ФБС') +

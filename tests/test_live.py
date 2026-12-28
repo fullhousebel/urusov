@@ -16,7 +16,7 @@ from server.documents import publish
 from server.views import snapshot
 from server.web import ASSETS, app, command
 from tests.legal_fixture import accept, bundle
-from tests.sync_fixture import accept_job
+from tests.sync_fixture import accept_job, legacy_order
 
 URL = "https://warehouse.invalid"
 O, Z = MARKETS
@@ -259,7 +259,14 @@ class Stock(Base):
         j = self.order(p, 6)
         self.assertEqual(self.free(), 15)
         with self.assertRaises(Problem):
-            self.order(p, 6)
+            self.call(
+                "shipment",
+                shop=self.a,
+                mode="fbs",
+                market=O,
+                ref="123",
+                lines=[dict(position=p, qty=6)],
+            )
         self.call("progress", key=j, step="cancel", expected="ordered", relist=True)
         self.assertEqual(self.free(), 15)
         self.assertEqual(self.view()["shipped"], 0)
@@ -332,15 +339,7 @@ class Stock(Base):
             self.assertEqual(sum(p["physical"] for p in self.view()["positions"]), 500)
 
     def order(self, p, n, ref="123", **args):
-        return self.call(
-            "shipment",
-            shop=self.a,
-            mode="fbs",
-            ref=ref,
-            market=O,
-            lines=[dict(position=p, qty=n)],
-            **args,
-        )
+        return legacy_order(self.lead, self.a, p, n, ref, **args)
 
     def test_fbs(self):
         p = self.receive()
