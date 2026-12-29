@@ -220,8 +220,8 @@ function fbsTotals(report) {
 }
 async function fbsDetails() {
   // A handover or the start of a new day may have changed the totals.
-  await refresh();
-  if (!market || page !== 'home') return;
+  await refresh('home', market, scope, 'fbs');
+  if (!market || page !== 'home' || data.screen !== 'fbs') return;
   const report = selectedFbs();
   sheet(
     'Отгружено ФБС',
@@ -235,9 +235,8 @@ async function fbsDetails() {
       sourceDetails('fbs') +
       details(
         'По дням',
-        list(
-          Object.keys(report.days).sort().reverse(),
-          (date) => pair(date.split('-').reverse().join('.'), pairs(report.days[date])),
+        historyList(
+          ([date, qty]) => pair(date.split('-').reverse().join('.'), pairs(qty)),
           sourceSummary('fbs').through ? 'Сдач пока нет' : 'Нет подтверждённых записей',
         ),
       ) +
@@ -279,20 +278,9 @@ function home() {
         'go:stock',
         'Boxes',
         'Свободный остаток на складе',
-        fmt(
-          sum(
-            data.positions.filter((p) => !scope || p.holder === scope),
-            (p) => p.free,
-          ),
-        ) + ' шт · На обе площадки',
+        fmt(data.free) + ' шт · На обе площадки',
       ) +
-        row(
-          'go:requests',
-          'Package',
-          'Запросы и передачи',
-          'Ожидают ответа · ' +
-            visibleTransfers().filter((t) => ['pending', 'requested'].includes(t.state)).length,
-        ) +
+        row('go:requests', 'Package', 'Запросы и передачи', 'Ожидают ответа · ' + data.awaiting) +
         returnsLink() +
         row('go:users', 'Users', 'Пользователи', lead() ? 'Магазины и разрешения' : 'Коллеги'),
     ) +

@@ -97,7 +97,8 @@ function intakeDetail(b) {
           async (f) => {
             await api('photo/' + b.id, f.photo);
             await refresh();
-            intakeDetail(data.batches.find((x) => x.id === b.id));
+            const updated = data?.batches?.find((x) => x.id === b.id);
+            if (updated) intakeDetail(updated);
           },
         )
       : '';
@@ -149,21 +150,22 @@ function intakeDetail(b) {
   );
 }
 function intakes() {
+  const show = (b) =>
+    panel(
+      row(
+        bind(() => intakeDetail(b)),
+        'Truck',
+        b.date + ' · ' + intakeStages[b.state],
+        (factory() ? '' : nameOf(b.owner) + ' · ') + b.lines.map(itemName).join(', '),
+      ),
+    );
   return (
     title('Приём с фабрики') +
     (factory() ? installBanner() : '') +
     stack(
       (factory() ? '' : btn('Новая поставка', intakeForm)) +
-        list(data.batches.slice().reverse(), (b) =>
-          panel(
-            row(
-              bind(() => intakeDetail(b)),
-              'Truck',
-              b.date + ' · ' + intakeStages[b.state],
-              (factory() ? '' : nameOf(b.owner) + ' · ') + b.lines.map(itemName).join(', '),
-            ),
-          ),
-        ),
+        data.batches.slice().reverse().map(show).join('') +
+        historyList(show, data.batches.length ? '' : 'Пока нет записей'),
     )
   );
 }

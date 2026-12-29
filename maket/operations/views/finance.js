@@ -223,14 +223,15 @@ function historicalPrices() {
   );
 }
 
-function billText(r) {
+function billText(r, report = data) {
+  const shipments = new Set(r.shipments), payments = new Set(r.payments);
   const pending = (n) => (n ? ' · итог неполный, без стоимости отгрузок — ' + n : '');
   return [
     who(r.shop).shops[r.market] + ' · ' + r.market + ' · ' + r.month,
     'Входящий остаток ' + rub(r.opening) + pending(r.openingPending),
     'ФБС ' + r.fbs + ' шт · ФБО ' + r.fbo + ' шт · коробов ' + r.boxes,
-    ...data.shipments
-      .filter((j) => r.shipments.includes(j.id))
+    ...report.shipments
+      .filter((j) => shipments.has(j.id))
       .map((j) =>
         !j.invoice
           ? dateTime(j.sent) + ' · ФБС · ' + pairs(j.qty) + ' · стоимость уточняется'
@@ -245,8 +246,8 @@ function billText(r) {
               .filter(Boolean)
               .join('\n'),
       ),
-    ...data.payments
-      .filter((p) => r.payments.includes(p.id))
+    ...report.payments
+      .filter((p) => payments.has(p.id))
       .map(
         (p) => dateTime(p.confirmed) + ' · заявлено ' + rub(p.announced) + ' · получено ' + rub(p.received),
       ),

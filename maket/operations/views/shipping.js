@@ -144,18 +144,14 @@ function shipments(mode) {
         )
       : '';
   const create = !lead() && market && fbo ? btn('Новая заявка', newSupply) : '';
-  const done = (j) => ['sent', 'cancelled'].includes(j.state);
   return (
     title(fbo ? 'Поставки ФБО' : 'Заказы ФБС') +
     stack(
       create +
         (fbo ? sourceDetails(mode) : '') +
         pick +
-        list(
-          rows.filter((j) => !done(j)),
-          jobCard,
-        ) +
-        details('История', list(rows.filter(done), jobCard)),
+        list(rows, jobCard) +
+        details('История', historyList(jobCard)),
     )
   );
 }
@@ -199,8 +195,7 @@ function returnsScreen() {
     title('Возвраты') +
     stack(
       forms +
-        list(
-          data.returns.filter((r) => !market || selected(r) || r.owner === me().id),
+        historyList(
           (r) =>
             card(
               pair(itemName(r), r.qty + ' шт') +

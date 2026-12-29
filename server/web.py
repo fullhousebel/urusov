@@ -236,9 +236,21 @@ def process(request, op, raw, secure):
             return JSONResponse(views.market_status(w, clock=True))
         portrait = docs["portrait"]["status"] == "granted"
         if not write and op == "state":
+            headers = request.headers
+            cursor = headers.get("x-urusov-after", "")
             result = views.snapshot(
-                w, legacy=request.headers.get("x-urusov-shipments") != "1"
+                w,
+                legacy=headers.get("x-urusov-shipments") != "1",
+                screen=headers.get("x-urusov-view", ""),
+                market=headers.get("x-urusov-market", ""),
+                scope=headers.get("x-urusov-shop", ""),
+                cursor=cursor,
             )
+            if cursor:
+                conflict("history" in result)
+                return JSONResponse(
+                    dict(history=result["history"], nextPage=result["nextPage"])
+                )
             result.update(
                 portrait=portrait,
                 avatar=bool(

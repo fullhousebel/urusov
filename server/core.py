@@ -199,11 +199,14 @@ class Work:
     def of(self, kind):
         if kind not in self.cache:
             group = {}
-            for r in self.db.execute(
+            cursor = self.db.execute(
                 "SELECT id,data FROM records WHERE kind=? ORDER BY rowid", (kind,)
-            ):
-                group[r["id"]] = json.loads(r["data"])
-                self.original[r["id"]] = r["data"]
+            )
+            # Batch SQLite reads separately from JSON decoding, in the same transaction.
+            while rows := cursor.fetchmany(256):
+                for key, raw in rows:
+                    group[key] = json.loads(raw)
+                    self.original[key] = raw
             self.cache[kind] = group
         return self.cache[kind]
 

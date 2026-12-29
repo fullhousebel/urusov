@@ -234,26 +234,14 @@ function transferCard(t) {
       controls,
   );
 }
-function visibleTransfers() {
-  return data.transfers.filter(
-    (t) =>
-      (!market || t.market === market || t.owner === me().id) &&
-      (!scope || [t.owner, t.recipient].includes(scope)),
-  );
-}
 function transfers() {
-  const rows = visibleTransfers().reverse();
-  const closed = (t) => !['pending', 'requested', 'accepted'].includes(t.state);
   return (
     title('Запросы и передачи') +
     stack(
-      list(
-        rows.filter((t) => !closed(t)),
-        transferCard,
-      ) +
+      list(data.transfers.slice().reverse(), transferCard) +
         details(
           'Отменённые и отклонённые',
-          list(rows.filter(closed), transferCard) +
+          historyList(transferCard) +
             (lead() ? '' : op('Очистить отменённые', 'clear_closed', {})),
         ),
     )

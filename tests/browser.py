@@ -293,18 +293,22 @@ def run(origin, first):
         b.locator("dialog details").get_by_text("6 пар").wait_for()
         click(b, "Закрыть")
         b.locator(".finance-card").filter(has_text="180").wait_for()
-        assert b.evaluate("""() => {
+        assert b.evaluate(
+            "!data.jobs && selectedFbs().today === 6 && !data.shipments[0].invoice"
+        )
+        job = b.evaluate("async () => (await api('state')).jobs[0].id")
+        b.locator(".finance-card").click()
+        b.get_by_role("heading", name="Услуги склада").wait_for()
+        assert b.evaluate(
+            """job => {
             const row = data.shipments[0];
             const bill = data.statements.find(r => r.shipments.includes(row.id));
-            const jobs = data.jobs;
-            try {
-                data.jobs = [];
-                return row.posted && row.priced && row.id !== jobs[0].id &&
-                    selectedFbs().today === 6 && bill.billed === 18000 &&
-                    billText(bill).split('100-20-1').length === 2;
-            } finally {data.jobs = jobs;}
-        }""")
-        b.locator(".finance-card").click()
+            return !data.jobs && row.posted && row.priced && row.id !== job &&
+                row.qty === 6 && bill.billed === 18000 &&
+                billText(bill).split('100-20-1').length === 2;
+        }""",
+            job,
+        )
         fill(b, amount=180)
         click(b, "Средства доступны к получению")
         b.get_by_text("Ожидает подтверждения", exact=False).wait_for()

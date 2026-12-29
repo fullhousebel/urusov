@@ -222,11 +222,17 @@ def audit(origin, _first):
         assert "6 пар" in page.locator("dialog").inner_text()
         assert "Сверить остаток" in page.locator("dialog").inner_text()
         assert "Проверить тариф" in page.locator("dialog").inner_text()
-        assert page.evaluate("""() => data.statements.some(r => r.fbs===6 && !r.billed &&
-            billText(r).includes('стоимость уточняется'))""")
+        assert page.evaluate("""async () => {
+            const report = await readScreen('money',market,scope);
+            return report.statements.some(r => r.fbs===6 && !r.billed &&
+                billText(r,report).includes('стоимость уточняется'));
+        }""")
         sweep(page, "FBS report", modal=True, last='dialog [data-act="go:orders"]')
-        click("Закрыть")
+        click("Заказы ФБС")
+        page.get_by_role("heading", name="Заказы ФБС").wait_for()
         assert page.evaluate("!shipments('fbs').includes('Добавить заказ')")
+        click("Главная")
+        page.locator(".main-photo").wait_for()
         fixture.call(
             "allocate",
             fixture.a,
@@ -256,7 +262,10 @@ def audit(origin, _first):
         assert "Нет ставки на дату сдачи" in report
         assert "Итог неполный" in page.locator(".finance-card").inner_text()
         assert page.evaluate(
-            "data.statements.some(r => r.unpriced && billText(r).includes('итог неполный'))"
+            """async () => {
+                const report = await readScreen('money',market,scope);
+                return report.statements.some(r => r.unpriced && billText(r,report).includes('итог неполный'));
+            }"""
         )
         click("Уточнить стоимость")
         page.locator("dialog [name=line0]").fill("30,00")
@@ -277,12 +286,17 @@ def audit(origin, _first):
         click("Подтвердить начисление")
         page.locator("dialog").wait_for(state="hidden")
         assert page.evaluate(
-            "data.statements.some(r => r.billed === 18000 && !r.closingPending)"
+            "data.statements.some(r => r.closing === 18000 && !r.closingPending)"
         )
-        assert page.evaluate("data.fbsReviews[0].issues.join() === 'ambiguous'")
+        assert page.evaluate(
+            "async () => (await readScreen('fbs',market,scope)).fbsReviews[0].issues.join() === 'ambiguous'"
+        )
         assert "Итог неполный" not in page.locator(".finance-card").inner_text()
         page.locator(".finance-card").click()
         page.locator("summary").filter(has_text="История уточнений ФБС").click()
+        assert page.evaluate(
+            "data.statements.some(r => r.billed === 18000 && !r.closingPending)"
+        )
         page.get_by_text("Согласование №17", exact=True).first.wait_for()
         sweep(page, "Price history")
         # Save before navigating. The user's click must load the new evidence
@@ -344,25 +358,31 @@ def audit(origin, _first):
         assert page.evaluate(
             "!data.priceDecisions && !data.fbsReviews && !JSON.stringify(data).includes('Согласование №17')"
         )
-        assert page.evaluate(
-            "data.statements.some(r => r.billed===18000 && billText(r).includes('180 ₽'))"
-        )
         hero = page.locator(".main-photo")
         assert "Сегодня отгружено ФБС" in hero.inner_text()
         assert hero.locator("strong").inner_text() == "6 пар"
         assert "Данные неполные" in hero.inner_text()
+        assert page.evaluate(
+            "!data.jobs && !data.owners && !data.positions && !data.messages"
+        )
+        page.locator(".finance-card").click()
+        page.get_by_role("heading", name="Услуги склада").wait_for()
+        assert page.evaluate(
+            "data.statements.some(r => r.billed===18000 && billText(r).includes('180 ₽'))"
+        )
         assert page.evaluate("""() => {
-            const saved = data.jobs;
-            try {
-                data.jobs = [];
-                const row = data.shipments[0];
-                const month = data.statements.find(r => r.shipments.includes(row.id));
-                return !('unpostedFbs' in data) && data.shipments.length === 1 &&
-                    !row.posted && row.priced && row.qty === selectedFbs().today &&
-                    month.fbs === row.qty && month.shipments.length === 1 &&
-                    billText(month).split('100-20-1').length === 2;
-            } finally {data.jobs = saved;}
+            const row = data.shipments[0];
+            const month = data.statements.find(r => r.shipments.includes(row.id));
+            return !data.jobs && !data.priceDecisions && !data.fbsReviews &&
+                !JSON.stringify(data).includes('Согласование №17') &&
+                !('unpostedFbs' in data) && data.shipments.length === 1 &&
+                !row.posted && row.priced && row.qty === 6 &&
+                month.fbs === row.qty && month.shipments.length === 1 &&
+                billText(month).split('100-20-1').length === 2;
         }""")
+        click("Главная")
+        hero.wait_for()
+        assert page.evaluate("selectedFbs().today === 6")
         assert "changed" not in page.evaluate("JSON.stringify(data.sources)")
         page.route(
             "**/api/market-clock",
@@ -443,6 +463,32 @@ def audit(origin, _first):
             page.get_by_role("heading", name="Профиль").wait_for()
             click("Склад УРУСОВ")
             page.get_by_role("heading", name="Приём с фабрики").wait_for()
+        # Reach an action from a second page, without duplicating the first one.
+        with core.transaction(False) as db:
+            approver = db.execute(
+                "SELECT id FROM users WHERE role='approve'"
+            ).fetchone()[0]
+        for n in range(52):
+            key = fixture.call(
+                "intake",
+                owner=fixture.a,
+                approve=approver,
+                date="2026-12-01",
+                lines=[dict(model="Проверка", sku=f"HIST-{n:03}", pieces=1)],
+            )
+            fixture.call("advance", key=key, step="reject", note=f"Причина {n}")
+        enter("approve", "Приём с фабрики")
+        assert page.locator("main .item").count() == 50
+        assert not page.get_by_text("HIST-000", exact=False).count()
+        sweep(page, "History page")
+        click("Показать ещё")
+        page.get_by_text("HIST-000", exact=False).click()
+        page.locator("dialog").get_by_text("Причина 0", exact=False).wait_for()
+        assert page.locator("main .item").count() == 52
+        assert not page.get_by_text("Показать ещё").count()
+        click("Закрыть")
+        enter("dispatch", "Приём с фабрики")
+        assert not page.get_by_text("HIST-", exact=False).count()
         assert not errors, errors
         print("Roles OK", flush=True)
         browser.close()

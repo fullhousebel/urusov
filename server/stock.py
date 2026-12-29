@@ -1,7 +1,7 @@
 """One physical pool. Reservations are derived, never copied between counters."""
 
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -159,28 +159,57 @@ def advance(
     return key
 
 
-def balance(w, p, *, display=False):
+def reserved_lines(w):
+    for job in w.of("job").values():
+        if job["state"] not in ("sent", "cancelled"):
+            for line in job["lines"]:
+                yield job, line
+
+
+class StockIndex:
+    """One read projection only. Never reuse across mutations of a Work."""
+
+    def __init__(self, w):
+        self.transfers = defaultdict(list)
+        self.allocations = defaultdict(list)
+        self.jobs = defaultdict(list)
+        for t in w.of("transfer").values():
+            if t.get("source"):
+                self.transfers[t["source"]].append(t)
+        for a in w.of("allocation").values():
+            self.allocations[a["position"]].append(a)
+        for job, line in reserved_lines(w):
+            self.jobs[line["position"]].append((job, line))
+
+
+def balance(w, p, *, display=False, index=None):
     """Only non-overlapping buckets count against the holder."""
     key = p["id"]
+    if index is None:
+        # Commands can change a reservation and check the same position again.
+        transfers = w.of("transfer").values()
+        allocations = w.of("allocation").values()
+        lines = reserved_lines(w)
+    else:
+        transfers = index.transfers.get(key, ())
+        allocations = index.allocations.get(key, ())
+        lines = index.jobs.get(key, ())
     pending = sum(
         t["offered"]
-        for t in w.of("transfer").values()
+        for t in transfers
         if t.get("source") == key and t["state"] == "pending"
     )
     listed = held = ordered = active = 0
-    for a in w.of("allocation").values():
+    for a in allocations:
         if a["position"] == key:
             listed += a["listed"]
             held += a["held"]
-    for job in w.of("job").values():
-        if job["state"] in ("sent", "cancelled"):
-            continue
-        for line in job["lines"]:
-            if line["position"] == key:
-                if job["mode"] == "fbs":
-                    ordered += line["qty"]
-                else:
-                    active += line["qty"]
+    for job, line in lines:
+        if line["position"] == key:
+            if job["mode"] == "fbs":
+                ordered += line["qty"]
+            else:
+                active += line["qty"]
     free = p["physical"] - listed - held - ordered - active - pending
     # A bad reservation must not make unrelated positions or alerts unreadable.
     if not display:

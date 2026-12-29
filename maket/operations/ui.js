@@ -110,10 +110,32 @@ function deadline(ms) {
   setTimeout(() => controller.abort(), ms);
   return controller.signal;
 }
-async function api(path, args, nonce, portraitConsent) {
+function readScreen(screen, selectedMarket, shopId, after = '') {
+  return api('state', undefined, undefined, undefined, {
+    'X-Urusov-View': screen,
+    'X-Urusov-Market': selectedMarket,
+    'X-Urusov-Shop': shopId,
+    'X-Urusov-After': after,
+  });
+}
+function historyList(draw, empty) {
+  const snapshot = data;
+  function more(cursor) {
+    if (!cursor) return '';
+    return btn('Показать ещё', async (node) => {
+      const result = await readScreen(snapshot.screen, snapshot.market, snapshot.scope, cursor);
+      if (data !== snapshot || !node.isConnected) return;
+      if (!result.history) return refresh();
+      node.insertAdjacentHTML('beforebegin', result.history.map(draw).join('') + more(result.nextPage));
+      node.remove();
+    });
+  }
+  return list(snapshot.history, draw, empty) + more(snapshot.nextPage);
+}
+async function api(path, args, nonce, portraitConsent, viewHeaders) {
   const post = args !== undefined,
     raw = args instanceof File;
-  const headers = { 'X-Urusov': '1', 'X-Urusov-Build': appBuild };
+  const headers = { 'X-Urusov': '1', 'X-Urusov-Build': appBuild, ...viewHeaders };
   if (path === 'state') headers['X-Urusov-Shipments'] = '1';
   if (post && !raw) headers['Content-Type'] = 'application/json';
   if (portraitConsent) headers['X-Urusov-Portrait-Consent'] = portraitConsent;
@@ -132,6 +154,8 @@ async function api(path, args, nonce, portraitConsent) {
       await refresh();
     throw Error(out.error || 'Обнови данные');
   }
+  if (viewHeaders && !out.pending && !out.setup && !out.screen && !out.history)
+    throw Error('Версия кабинета изменилась. Перезагрузи страницу');
   if (path === 'state' && out.statements && !out.shipments)
     throw Error('Версия отчётов изменилась. Перезагрузи страницу');
   return out;
@@ -158,10 +182,17 @@ function signedOut() {
   render();
   scrollTo(0, 0);
 }
-async function refresh(next = page, nextMarket = market, nextScope = scope) {
+async function refresh(next = page, nextMarket = market, nextScope = scope, view = next) {
   const previous = data;
   try {
-    data = await api('state');
+    const screen = !previous?.me || previous.setup ? 'hub' : view;
+    const result = await readScreen(screen, nextMarket, nextScope);
+    // Another tab can replace the session while this tab is open.
+    if (previous?.me && result.me && previous.me.id !== result.me.id) {
+      signedOut();
+      return refresh();
+    }
+    data = result;
     marketWarning = '';
   } catch (error) {
     if (data?.sources && market) warnMarket('Связь не подтверждена');
@@ -169,7 +200,7 @@ async function refresh(next = page, nextMarket = market, nextScope = scope) {
   }
   // Apply context only after a successful refresh. Never infer a selection
   // from the first assigned shop, even for a single-market account.
-  const entering = !previous?.me || previous.setup || previous.me.id !== data.me?.id;
+  const entering = !previous?.me || previous.setup;
   if (data.pending || data.setup) {
     scope = market = '';
     page = 'home';
@@ -180,7 +211,7 @@ async function refresh(next = page, nextMarket = market, nextScope = scope) {
       next = allowed.length ? 'hub' : 'home';
     }
     market = nextMarket;
-    scope = nextScope && shops().some((p) => p.id === nextScope) ? nextScope : '';
+    scope = nextScope && data.scope === nextScope ? nextScope : '';
     page = next;
     if (factory() && page !== 'profile') page = 'factory';
     else if (!allowed.length && page === 'hub') page = 'home';
