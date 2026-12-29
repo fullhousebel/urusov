@@ -1,5 +1,6 @@
 """Loopback tests only. No marketplace connection."""
 
+import base64
 import json
 import secrets
 import time
@@ -11,6 +12,14 @@ from server.acceptance import Fact, record_fact
 from server.core import Work, conflict, transaction
 from server.shop_names import bind
 from server.stock import item, verify_lots
+
+
+def wb_token(sid, mask=1 << 30, **changes):
+    """Unsigned test data. Only the simulator can accept this credential."""
+    data = dict(sid=sid, s=mask, exp=int(time.time()) + 600, t=False)
+    data.update(changes)
+    body = base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+    return f"fixture.{body}.invalid"
 
 
 def legacy_order(lead, shop, position, qty, ref="123", market="Ozon", now=None):
@@ -132,3 +141,81 @@ def mock_browser_sync():
     with patch.object(market_sync.Reader, "_request", side_effect=read):
         assert market_sync.sync(account) == {"accepted": 1}
         assert market_sync.sync(account) == {"duplicate": 1}
+
+
+def ozon_supply():
+    return {
+        "/v3/supply-order/get": {
+            "orders": [
+                dict(
+                    order_id=123,
+                    state="COMPLETED",
+                    order_tags=dict(seller_warehouse_id=777),
+                    supplies=[dict(supply_id=90, state="COMPLETED")],
+                )
+            ]
+        },
+        "/v1/supply-order/act/product/get": dict(
+            supply_id=90,
+            supply_acts=[
+                dict(
+                    act_id=42,
+                    type="ACCEPTANCE",
+                    unidentified_quantity=0,
+                    items=[
+                        dict(
+                            sku_info=dict(sku=1),
+                            fact_quantity=6,
+                            declared_quantity=10,
+                        )
+                    ],
+                )
+            ],
+        ),
+        "/v1/cargoes/supplies/get": dict(
+            supplies_cargoes=[
+                dict(
+                    supply_id=90,
+                    cargoes_without_transport_cargoes=[dict(cargo_id=88)],
+                )
+            ]
+        ),
+        "/v2/cargoes/get": dict(
+            supplies=[
+                dict(
+                    supply_id=90,
+                    cargoes=[
+                        dict(
+                            cargo_id=88,
+                            type="BOX",
+                            tracking_info=dict(
+                                status="PROCESSED",
+                                type="ACTUAL_ARRIVAL",
+                                arrival_at=dict(date="2026-01-01T00:00:00+03:00"),
+                            ),
+                        )
+                    ],
+                )
+            ]
+        ),
+    }
+
+
+def wb_supply():
+    return {
+        "/api/v1/supplies/123": dict(
+            statusID=5,
+            boxTypeID=1,
+            actualWarehouseID=3,
+            actualWarehouseName="Склад",
+            quantity=10,
+            factDate="2025-12-31T20:59:59Z",
+            acceptedQuantity=10,
+        ),
+        "/api/v1/supplies/123/goods?limit=1000&offset=0": [
+            dict(barcode="1", acceptedQuantity=10, quantity=10)
+        ],
+        "/api/v1/supplies/123/package": [
+            dict(packageId=44, quantity=10, barcodes=[dict(barcode="1", quantity=10)])
+        ],
+    }

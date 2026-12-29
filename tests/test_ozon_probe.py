@@ -99,3 +99,10 @@ class ProbeTest(unittest.TestCase):
         ):
             ozon_probe.main()
         self.assertNotIn(self.secret, str(exc.exception) + self.log.getvalue())
+
+    def test_probe_rejects_even_extra_supply_read_permission(self):
+        self.methods.append("/v3/supply-order/get")
+        with self.assertRaises(SystemExit):
+            ozon_probe.main()
+        self.assertEqual(self.calls, ["/v1/roles"])
+        self.assertEqual(self.log.getvalue(), "")

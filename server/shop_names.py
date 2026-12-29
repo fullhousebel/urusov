@@ -19,6 +19,7 @@ from .core import (
     require,
     transaction,
 )
+from .market_access import PROFILE, ROLES, ozon_methods, unique_pairs, wb_restrict
 
 
 def seller_id(market, value):
@@ -50,10 +51,11 @@ def bind(db, user, market, expected):
     db.execute("INSERT INTO shop_bindings VALUES(?,?,?)", (user, market, identity))
 
 
-def _read(market, identity, token):
+def _read(market, identity, token, *, roles=False):
+    require("SSLKEYLOGFILE" not in os.environ)
     # Fixed destinations only, verified TLS, no redirection or logging of responses.
     if market == "Ozon":
-        host, method, path = "api-seller.ozon.ru", "POST", "/v1/seller/info"
+        host, method, path = "api-seller.ozon.ru", "POST", ROLES if roles else PROFILE
         headers = {
             "Client-Id": identity,
             "Api-Key": token,
@@ -71,7 +73,7 @@ def _read(market, identity, token):
         if response.status == 200:
             payload = response.read(65537)
             if len(payload) <= 65536:
-                return json.loads(payload)
+                return json.loads(payload, object_pairs_hook=unique_pairs)
     except (OSError, ValueError, RecursionError, http.client.HTTPException):
         pass
     finally:
@@ -101,7 +103,7 @@ def connected(user, market, expected, *, read_only_token):
         link = db.execute(
             "SELECT seller FROM shop_bindings WHERE uid=? AND market=?", (user, market)
         ).fetchone()
-        require(not link or link["seller"] == identity)
+        require(link and link["seller"] == identity)
         require(
             not db.execute(
                 "SELECT 1 FROM shop_bindings WHERE market=? AND seller=? AND uid<>?",
@@ -113,18 +115,25 @@ def connected(user, market, expected, *, read_only_token):
 
     with transaction(False) as db:
         assigned(db)
+    if market == "Ozon":
+        permissions = _read(market, identity, read_only_token, roles=True)
+        ozon_methods(permissions, {PROFILE}, {ROLES, PROFILE})
+    else:
+        wb_restrict(read_only_token, identity)
     profile = _read(market, identity, read_only_token)
     check(isinstance(profile, dict))
     if market == "Ozon":
-        seller = profile.get("seller")
-        check(isinstance(seller, dict))
-        actual, name = seller.get("id"), seller.get("name")
+        # The profile is descriptive. Only an existing Client-Id binding can be
+        # refreshed. Never create an identity from the company's display name.
+        company = profile.get("company")
+        check(isinstance(company, dict) and "seller" not in profile)
+        name = company.get("name")
     else:
-        actual, name = (
-            profile.get("sid"),
-            profile.get("tradeMark") or profile.get("name"),
+        require(
+            isinstance(profile.get("sid"), str) and profile["sid"].lower() == identity,
+            "Площадка вернула другой магазин",
         )
-    require(str(actual).lower() == identity, "Площадка вернула другой магазин")
+        name = profile.get("tradeMark") or profile.get("name")
     check(
         isinstance(name, str)
         and read_only_token not in name
@@ -134,7 +143,6 @@ def connected(user, market, expected, *, read_only_token):
     )
     with transaction() as db:
         shops = assigned(db)
-        bind(db, user, market, identity)
         if shops[market] != name.strip():
             shops[market] = name.strip()
             db.execute("UPDATE users SET shops=? WHERE id=?", (dump(shops), user))
@@ -148,7 +156,10 @@ def after_connection():
     directory = os.environ.get("CREDENTIALS_DIRECTORY")
     require(directory, "Нет защищённого подключения")
     try:
-        payload = json.loads((Path(directory) / "seller-connection").read_bytes())
+        payload = json.loads(
+            (Path(directory) / "seller-connection").read_bytes(),
+            object_pairs_hook=unique_pairs,
+        )
     except (OSError, ValueError, RecursionError):
         raise Problem("Не удалось прочитать подключение") from None
     check(

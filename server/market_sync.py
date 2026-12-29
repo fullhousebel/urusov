@@ -3,6 +3,7 @@
 import http.client
 import json
 import os
+import re
 import sys
 import time
 from collections import Counter
@@ -21,6 +22,14 @@ from .acceptance import (
 )
 from .accounts import Market
 from .core import Id, Problem, Text, check, require, transaction
+from .market_access import (
+    OZON_FBS,
+    OZON_READ,
+    ROLES,
+    ozon_methods,
+    unique_pairs,
+    wb_restrict,
+)
 from .market_coverage import WINDOW, Coverage, assigned
 from .shop_names import _read, seller_id
 
@@ -68,28 +77,6 @@ class Account(Strict):
     import_from: str | None = None
 
 
-OZON_READ = frozenset(
-    {
-        "/v1/roles",
-        "/v3/posting/fbs/get",
-        "/v4/posting/fbs/list",
-        "/v3/supply-order/list",
-        "/v3/supply-order/get",
-        "/v1/supply-order/act/product/get",
-        "/v1/cargoes/supplies/get",
-        "/v2/cargoes/get",
-    }
-)
-
-
-def unique_pairs(items):
-    result = {}
-    for key, value in items:
-        check(key not in result)
-        result[key] = value
-    return result
-
-
 class Unavailable(Exception):
     pass
 
@@ -97,7 +84,7 @@ class Unavailable(Exception):
 class Reader:
     def __init__(self, account):
         self.account = account
-        self.methods = {"/v1/roles"}
+        self.methods = {ROLES} if account.market == "Ozon" else set()
         self.orders = None
         self.end = int(time.time())
         self.start = self.end - WINDOW
@@ -107,18 +94,36 @@ class Reader:
         self.next_call = 0
 
     def _request(self, host, path, body=None):
+        require("SSLKEYLOGFILE" not in os.environ)
         token = self.account.token.get_secret_value()
         headers = {"Content-Type": "application/json"}
         if self.account.market == "Ozon":
             require(
-                host == "api-seller.ozon.ru" and path in OZON_READ and body is not None
+                host == "api-seller.ozon.ru"
+                and path in self.methods
+                and path in OZON_READ
+                and body is not None
             )
             headers.update({"Client-Id": self.account.seller, "Api-Key": token})
         else:
-            require(
-                host
-                in ("marketplace-api.wildberries.ru", "supplies-api.wildberries.ru")
-            )
+            route = path.partition("?")[0]
+            if host == "marketplace-api.wildberries.ru":
+                require(
+                    "orders" in self.methods
+                    and (
+                        (body is None and route == "/api/v3/orders")
+                        or (body is not None and path == "/api/v3/orders/status")
+                    )
+                )
+            else:
+                require(
+                    "supplies" in self.methods
+                    and host == "supplies-api.wildberries.ru"
+                    and body is None
+                    and re.fullmatch(
+                        r"/api/v1/supplies/[1-9][0-9]{0,18}(/goods|/package)?", route
+                    )
+                )
             headers["Authorization"] = token
         time.sleep(max(0, self.next_call - time.monotonic()))
         self.next_call = time.monotonic() + (
@@ -172,25 +177,24 @@ class Reader:
         return self._request("supplies-api.wildberries.ru", path)
 
 
-def verify_reader(api):
+def verify_reader(api, *, allowed=OZON_READ):
     account = api.account
+    api.methods = {ROLES} if account.market == "Ozon" else set()
     token = account.token.get_secret_value()
     check(token.isascii() and token.isprintable() and token.strip())
     require(seller_id(account.market, account.seller) == account.seller)
     if account.market == "Ozon":
-        # Client-Id is the assigned seller on EVERY call. The v1 seller
-        # profile contains company data, not a verifiable seller.id.
-        roles = api.ozon("/v1/roles")
-        methods = {method for role in roles["roles"] for method in role["methods"]}
-        require(methods and methods <= OZON_READ)
-        if roles.get("expires_at"):
-            require(facts.stamp(roles["expires_at"]) > api.end)
-        api.methods = methods
+        api.methods = ozon_methods(api.ozon(ROLES), OZON_FBS, allowed)
     else:
+        supplies = bool(account.fbw)
+        wb_restrict(token, account.seller, orders=True, supplies=supplies)
+        profile = _read(account.market, account.seller, token)
         require(
-            _read(account.market, account.seller, token)["sid"].lower()
-            == account.seller
+            isinstance(profile, dict)
+            and isinstance(profile.get("sid"), str)
+            and profile["sid"].lower() == account.seller
         )
+        api.methods = {"orders", "supplies"} if supplies else {"orders"}
 
 
 def verify_account(api):
@@ -560,6 +564,11 @@ def sync(account):
     return counts
 
 
+# A scheduled pass currently processes both schemes. No live contract has been
+# verified against warehouse acts yet. Never opt in via a credential or env flag.
+VERIFIED_MARKETS = frozenset()
+
+
 def main():
     try:
         path = Path(os.environ["CREDENTIALS_DIRECTORY"]) / "account"
@@ -567,6 +576,10 @@ def main():
             json.loads(path.read_bytes(), object_pairs_hook=unique_pairs)
         )
         check(account.import_from)
+        if account.market not in VERIFIED_MARKETS:
+            sys.exit(
+                "Автоматическая сверка закрыта до проверки источника по актам склада."
+            )
         counts = sync(account)
     except Exception:
         sys.exit("Сверка приостановлена. Проверь подключение и лимиты площадки.")

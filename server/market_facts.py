@@ -6,17 +6,7 @@ from datetime import datetime, timezone
 
 from .acceptance import Fact
 from .core import check, require
-
-
-def stamp(value):
-    check(
-        isinstance(value, str)
-        and re.fullmatch(
-            r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)", value
-        )
-        and not value.endswith("-00:00")
-    )
-    return int(datetime.fromisoformat(value).timestamp())
+from .market_access import stamp
 
 
 def number(value):
@@ -57,18 +47,20 @@ def ozon_fbs(api, ref):
     )
     actual = item.get("fact_delivery_date")
     cancelled = state == "cancelled"
-    if cancelled and not actual:
-        # Positive evidence of cancellation before shipment, not just an absent date.
+    if cancelled and actual is None:
+        # False means before assembly. True alone never proves a handover.
         check(
             item["cancellation"]["cancelled_after_ship"] is False
-            and not item.get("delivering_date")
+            and item.get("delivering_date") is None
         )
         return Fact(ref, cancelled=True)
     if cancelled:
         check(item["cancellation"]["cancelled_after_ship"] is True)
+    accepted = stamp(actual)
+    check(0 < accepted <= api.end)
     return Fact(
         ref,
-        stamp(actual),
+        accepted,
         tuple(
             (str(positive(p["sku"])), positive(p["quantity"])) for p in item["products"]
         ),
@@ -113,6 +105,18 @@ def ozon_fbo(api, ref, order=None):
         (str(positive(p["sku_info"]["sku"])), number(p["fact_quantity"]))
         for p in act["items"]
     )
+    check(
+        quantities
+        and len(dict(quantities)) == len(quantities)
+        and any(n for _, n in quantities)
+        and all(
+            n <= positive(row["declared_quantity"])
+            and (
+                "approved_quantity" not in row or number(row["approved_quantity"]) == n
+            )
+            for (_, n), row in zip(quantities, act["items"])
+        )
+    )
     manifest = api.ozon("/v1/cargoes/supplies/get", supply_ids=[str(sid)])
     boxes = single(manifest["supplies_cargoes"])
     require(
@@ -144,9 +148,11 @@ def ozon_fbo(api, ref, order=None):
         received.append(str(positive(cargo["cargo_id"])))
     # An aggregate act cannot distribute SKUs or money across different receipt times.
     check(sorted(ids) == sorted(received) and len(dates) == 1)
+    actual = dates.pop()
+    check(0 < actual <= api.end)
     return Fact(
         str(sid),
-        dates.pop(),
+        actual,
         quantities,
         tuple(ids),
         destination=(supply.get("storage_warehouse") or {}).get("name", ""),
@@ -171,7 +177,11 @@ def wb_orders(api):
             if positive(item["warehouseId"]) == api.account.warehouse:
                 key = str(positive(item["id"]))
                 check(key not in orders)
-                orders[key] = (item.get("supplyId"), item.get("scanPrice"))
+                orders[key] = (
+                    item.get("supplyId"),
+                    item.get("scanPrice"),
+                    item.get("scanDt"),
+                )
         if not following:
             return orders
         check(rows and following > cursor)
@@ -184,16 +194,17 @@ def wb_fbs(api, ref, status=None):
     if api.orders is None:
         api.orders = wb_orders(api)
     require(ref in api.orders)
-    supply, price = api.orders[ref]
+    supply, price, scan = api.orders[ref]
     if status is None:
         status = single(api.wb("status", orders=[ident])["orders"])
     require(positive(status["id"]) == ident)
     state = status["wbStatus"]
-    if state == "waiting" and price is None:
+    if state == "waiting" and price is None and scan is None:
         return None
     if (
         state in ("declined_by_client", "canceled")
-        and not supply
+        and supply in (None, "")
+        and scan is None
         and price is None
         and status["supplierStatus"] in ("cancel", "new")
     ):
@@ -217,11 +228,13 @@ def wb_fbo(api, ref, job, info=None):
     require(positive(info["actualWarehouseID"]) == manifest.destination)
     check(
         number(info["boxTypeID"]) in (1, 2)
+        and info.get("virtualTypeID") is None
         and info.get("correctedQuantity") is None
         and not info.get("depersonalizedQuantity")
         and not info.get("discrepancies")
     )
     actual = stamp(info["factDate"])
+    check(0 < actual <= api.end)
     quantities, declared = {}, {}
     for page in range(100):
         rows = api.wb("goods", sid, limit=1000, offset=page * 1000)
@@ -230,6 +243,7 @@ def wb_fbo(api, ref, job, info=None):
             barcode = item["barcode"]
             check(
                 isinstance(barcode, str)
+                and barcode.strip()
                 and barcode not in quantities
                 and item.get("correctedQuantity") is None
             )
@@ -251,7 +265,11 @@ def wb_fbo(api, ref, job, info=None):
             packed[line["barcode"]] += n
             total += n
         check(total == positive(box["quantity"]))
-    check(packed == declared and sorted(ids) == sorted(manifest.packages))
+    check(
+        len(set(ids)) == len(ids)
+        and packed == declared
+        and sorted(ids) == sorted(manifest.packages)
+    )
     check(sum(declared.values()) == positive(info["quantity"]))
     return Fact(
         ref,

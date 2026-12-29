@@ -46,7 +46,7 @@ done
 # Pin the trusted CI entry points and the transitive snapshot/trial imports too.
 for p in .github/workflows/release-checks.yml ci/{Dockerfile,check_release.py} \
          deploy/{verify_release.py,regcloud-test.sh,regcloud-preupdate.sh,regcloud-sync-install.sh} \
-         server/{__init__.py,core.py,accounts.py,shop_names.py,schema.sql} \
+         server/{__init__.py,core.py,accounts.py,shop_names.py,market_access.py,schema.sql} \
          server/{backup.py,archive.py,s3store.py,requirements-backup.txt} \
          server/urusov-{backup.service,backup-trial.service,backup-alert@.service,snapshot.service,backup.timer}; do
  cmp -s "/opt/urusov/backup-current/$p" "$new/$p" || { echo "Manual backup/CI review required: $p" >&2; exit 1; }

@@ -10,13 +10,22 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from pydantic import SecretStr
+
 from server import market_sync as worker
 from server.__main__ import main
 from server.acceptance import Fact, record_fact
 from server.core import ACTIONS, Problem, init, transaction
 from server.market_facts import stamp
 from tests import test_live
-from tests.sync_fixture import legacy_order, ozon_item, setup
+from tests.sync_fixture import (
+    legacy_order,
+    ozon_item,
+    ozon_supply,
+    setup,
+    wb_supply,
+    wb_token,
+)
 
 O, WB = test_live.MARKETS
 SELLERS = {O: "123456", WB: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"}
@@ -68,6 +77,12 @@ class MarketCase(test_live.Base):
         self.routes = {"/v3/posting/fbs/get": self.fbs}
 
     def sync(self):
+        if self.account.market == WB:
+            mask = (1 << 30) | (1 << 4)
+            if self.account.fbw:
+                mask |= 1 << 10
+            self.account.token = SecretStr(wb_token(self.account.seller, mask))
+
         def read(host, path, body=None):
             if path == "/v1/roles":
                 return self.roles
@@ -400,61 +415,7 @@ class Acceptance(MarketCase):
 
     def fbo(self):
         self.prepare("fbo")
-        self.routes = {
-            "/v3/supply-order/get": {
-                "orders": [
-                    dict(
-                        order_id=123,
-                        state="COMPLETED",
-                        order_tags=dict(seller_warehouse_id=777),
-                        supplies=[dict(supply_id=90, state="COMPLETED")],
-                    )
-                ]
-            },
-            "/v1/supply-order/act/product/get": dict(
-                supply_id=90,
-                supply_acts=[
-                    dict(
-                        act_id=42,
-                        type="ACCEPTANCE",
-                        unidentified_quantity=0,
-                        items=[
-                            dict(
-                                sku_info=dict(sku=1),
-                                fact_quantity=6,
-                                declared_quantity=10,
-                            )
-                        ],
-                    )
-                ],
-            ),
-            "/v1/cargoes/supplies/get": dict(
-                supplies_cargoes=[
-                    dict(
-                        supply_id=90,
-                        cargoes_without_transport_cargoes=[dict(cargo_id=88)],
-                    )
-                ]
-            ),
-            "/v2/cargoes/get": dict(
-                supplies=[
-                    dict(
-                        supply_id=90,
-                        cargoes=[
-                            dict(
-                                cargo_id=88,
-                                type="BOX",
-                                tracking_info=dict(
-                                    status="PROCESSED",
-                                    type="ACTUAL_ARRIVAL",
-                                    arrival_at=dict(date="2026-01-01T00:00:00+03:00"),
-                                ),
-                            )
-                        ],
-                    )
-                ]
-            ),
-        }
+        self.routes = ozon_supply()
 
     def test_partial_fbo_reservation_and_return(self):
         self.fbo()
@@ -490,25 +451,7 @@ class Acceptance(MarketCase):
 
     def wb_manifest(self):
         self.prepare("fbo", WB)
-        self.routes = {
-            "/api/v1/supplies/123": dict(
-                statusID=5,
-                boxTypeID=1,
-                actualWarehouseID=3,
-                actualWarehouseName="Склад",
-                quantity=10,
-                factDate="2025-12-31T20:59:59Z",
-                acceptedQuantity=10,
-            ),
-            "/api/v1/supplies/123/goods?limit=1000&offset=0": [
-                dict(barcode="1", acceptedQuantity=10, quantity=10)
-            ],
-            "/api/v1/supplies/123/package": [
-                dict(
-                    packageId=44, quantity=10, barcodes=[dict(barcode="1", quantity=10)]
-                )
-            ],
-        }
+        self.routes = wb_supply()
 
     def test_wb_fbw_manifest(self):
         self.wb_manifest()
@@ -740,6 +683,9 @@ class Acceptance(MarketCase):
         self.routes["/api/v3/orders/status"]["orders"][0].update(
             wbStatus="canceled", supplierStatus="cancel"
         )
+        # Contradictory scan evidence must not release a reservation.
+        self.assertEqual(self.sync(), {"review": 1})
+        self.routes[path]["orders"][0].pop("scanDt")
         self.assertEqual(self.sync(), {"cancelled": 1})
 
     def test_seller_cannot_create_or_mutate_fbs(self):

@@ -10,6 +10,7 @@ from unittest.mock import patch
 from server import accounts, documents, shop_names
 from server.core import Problem, transaction, uid
 from tests.legal_fixture import accept, bundle, choice
+from tests.sync_fixture import wb_token
 from tests.test_live import Base, O, Z, client
 
 
@@ -244,15 +245,18 @@ class Activation(Base):
         https.assert_not_called()
         response = https.return_value.getresponse.return_value
         response.status = 200
-        response.read.return_value = json.dumps(
-            {"seller": {"id": 999, "name": "Чужой"}}
-        ).encode()
+        roles = json.dumps({"roles": [{"methods": ["/v1/seller/info"]}]}).encode()
+        response.read.side_effect = [
+            roles,
+            json.dumps({"seller": {"id": 999, "name": "Чужой"}}).encode(),
+        ]
         with self.assertRaises(Problem):
             shop_names.connected(user, O, "123", read_only_token=token)
         self.assertEqual(self.view(user)["me"]["shops"][O], "")
-        response.read.return_value = json.dumps(
-            {"seller": {"id": 123, "name": "Из API"}}
-        ).encode()
+        response.read.side_effect = [
+            roles,
+            json.dumps({"company": {"name": "Из API"}}).encode(),
+        ]
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.dict(os.environ, CREDENTIALS_DIRECTORY=tmp),
@@ -264,17 +268,20 @@ class Activation(Base):
         self.assertEqual(
             https.return_value.request.call_args.args, ("POST", "/v1/seller/info")
         )
+        response.read.side_effect = None
+        wb_secret = wb_token(sid)
         response.read.return_value = json.dumps(
             {"sid": sid, "tradeMark": "Из WB"}
         ).encode()
-        shop_names.connected(user, Z, sid, read_only_token=token)
+        shop_names.connected(user, Z, sid, read_only_token=wb_secret)
         self.assertEqual(
             https.return_value.request.call_args.args, ("GET", "/api/v1/seller-info")
         )
         response.status = 302
         with self.assertRaises(Problem):
-            shop_names.connected(user, Z, sid, read_only_token=token)
+            shop_names.connected(user, Z, sid, read_only_token=wb_secret)
         self.assertEqual(self.view(user)["me"]["shops"], {O: "Из API", Z: "Из WB"})
         self.assertNotIn(token, self.a.get("/api/state").text)
         with transaction(False) as db:
             self.assertNotIn(token, "".join(db.iterdump()))
+            self.assertNotIn(wb_secret, "".join(db.iterdump()))

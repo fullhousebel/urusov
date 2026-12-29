@@ -11,6 +11,7 @@ from pydantic import Field, SecretStr
 from . import market_facts as facts
 from .acceptance import validate_units
 from .core import check, when
+from .market_access import OZON_FBS, ROLES
 from .market_sync import INVALID, Reader, Strict, unique_pairs, verify_reader
 
 
@@ -25,8 +26,7 @@ class Probe(Strict):
 def inspect(config):
     api = Reader(config)
     check(0 < api.end - facts.stamp(config.import_from) <= 28 * 86400)
-    verify_reader(api)
-    check({"/v4/posting/fbs/list", "/v3/posting/fbs/get"} <= api.methods)
+    verify_reader(api, allowed=OZON_FBS | {ROLES})
     postings = facts.ozon_postings(api)
     # This is a bounded compatibility check, not a bulk historical export.
     check(len(postings) <= 100)
