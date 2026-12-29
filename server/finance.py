@@ -350,7 +350,7 @@ def month(ts):
     return when(ts).strftime("%Y-%m")
 
 
-def statements(w, jobs, payments):
+def statements(w, shipments, payments):
     grouped = defaultdict(
         lambda: defaultdict(
             lambda: dict(
@@ -369,15 +369,13 @@ def statements(w, jobs, payments):
         if w.lead or shop == w.me:
             for market in p["shops"]:
                 grouped[shop, market][month(w.now)]
-    for j in jobs:
-        if j["state"] != "sent":
-            continue
+    for j in shipments:
         m = grouped[j["shop"], j["market"]][month(j["sent"])]
         if j["invoice"] is not None:
             m["billed"] += j["invoice"]["total"]
         else:
             m["unpriced"] += 1
-        m[j["mode"]] += sum(l["qty"] for l in j["lines"])
+        m[j["mode"]] += j["qty"]
         m["boxes"] += j["boxes"]
         m["shipments"].append(j["id"])
     for p in payments:

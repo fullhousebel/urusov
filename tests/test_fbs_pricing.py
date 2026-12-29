@@ -7,6 +7,7 @@ from server.acceptance import Fact, import_fbs, retry_fbs
 from server.core import Problem, Work, init, transaction, uid
 from server.stock import verify_lots
 from server.web import command
+from tests.sync_fixture import pending_fbs
 from tests.test_market_sync import AFTER, BEFORE, WB, MarketCase, O, worker
 
 
@@ -182,7 +183,12 @@ class HistoricalPrice(MarketCase):
         self.release()
         self.assertEqual(retry_fbs(self.account, args["key"]), "accepted")
         self.assertEqual(retry_fbs(self.account, args["key"]), "duplicate")
-        self.assertFalse(self.view()["unpostedFbs"])
+        self.assertFalse(pending_fbs(self.view()))
+        (row,) = self.view(self.a)["shipments"]
+        self.assertEqual(
+            (row["id"], row["posted"], row["priced"]), (args["key"], True, True)
+        )
+        self.assertNotIn("decision", row["invoice"])
         self.assertEqual(self.view()["positions"][-1]["physical"], 94)
         self.assertEqual(self.statement(), [("2025-12", 6, 18000)])
         self.denied(409, "apply_fbs_price", args)

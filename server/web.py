@@ -236,7 +236,9 @@ def process(request, op, raw, secure):
             return JSONResponse(views.market_status(w, clock=True))
         portrait = docs["portrait"]["status"] == "granted"
         if not write and op == "state":
-            result = views.snapshot(w)
+            result = views.snapshot(
+                w, legacy=request.headers.get("x-urusov-shipments") != "1"
+            )
             result.update(
                 portrait=portrait,
                 avatar=bool(

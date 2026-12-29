@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 
+from . import shipments
 from .accounts import room_allowed, setup_needed, shared
 from .core import (
     FACTORY,
@@ -247,7 +248,7 @@ def picking(jobs):
     ]
 
 
-def snapshot(w):
+def snapshot(w, *, legacy=False):
     data = dict(
         me=w.u, now=w.now, today=str(when(w.now).date()), setup=bool(setup_needed(w))
     )
@@ -275,7 +276,7 @@ def snapshot(w):
     for j in w.of("job").values():
         if w.lead:
             jobs.append(dict(j, sourceReview=True) if j["id"] in changed else j)
-        elif j["shop"] == w.me and j["market"] in w.u["shops"]:
+        elif shipments.visible(w, j["shop"], j["market"]):
             if j["mode"] == "fbs" and j["state"] != "sent":
                 continue
             visible = {
@@ -283,61 +284,45 @@ def snapshot(w):
                 for k, v in j.items()
                 if k not in ("history", "externalRef", "internal")
             }
+            if "invoice" in visible:
+                visible["invoice"] = shipments.public_invoice(visible["invoice"])
             if visible["state"] in ("packing", "ready"):
                 visible["state"] = "confirmed"
             jobs.append(visible)
-    # A stock movement replaces this projection in the same commit. Never count both.
-    unposted, reviews = [], []
-    for r in w.of("receipt").values():
+    reviews = []
+    for r in w.of("receipt").values() if w.lead else ():
         if r["mode"] != "fbs" or not (r.get("issues") or r["id"] in problems):
             continue
         issue = problems.get(r["id"])
         if "shop" not in r:
             r = dict(r, shop=w.get("job", r["job"])["shop"])
-        if not w.lead and (r["shop"] != w.me or r["market"] not in w.u["shops"]):
-            continue
         qty = sum(n for _, n in r["quantities"])
-        if w.lead:
-            reviews.append(
-                dict(
-                    shop=r["shop"],
-                    market=r["market"],
-                    ref=r["reference"],
-                    qty=qty,
-                    sent=r["accepted"],
-                    issues=(["local_cancel"] if r.get("cancelledJob") else [])
-                    + r.get("issues", [])
-                    + (
-                        ["changed" if issue == "changed" else "unverified"]
-                        if issue
-                        else []
-                    ),
-                    candidates=r.get("candidates", []),
-                    pricing=pricing_review(w, r)
-                    if "tariff" in r.get("issues", [])
-                    else None,
-                    cancelled=bool(r.get("cancelSeen")),
-                )
+        reviews.append(
+            dict(
+                shop=r["shop"],
+                market=r["market"],
+                ref=r["reference"],
+                qty=qty,
+                sent=r["accepted"],
+                issues=(["local_cancel"] if r.get("cancelledJob") else [])
+                + r.get("issues", [])
+                + (
+                    ["changed" if issue == "changed" else "unverified"] if issue else []
+                ),
+                candidates=r.get("candidates", []),
+                pricing=pricing_review(w, r)
+                if "tariff" in r.get("issues", [])
+                else None,
+                cancelled=bool(r.get("cancelSeen")),
             )
-        if not r["posted"]:
-            unposted.append(
-                dict(
-                    id=r["id"],
-                    shop=r["shop"],
-                    market=r["market"],
-                    ref=r["reference"],
-                    mode="fbs",
-                    state="sent",
-                    source="api",
-                    sent=r["accepted"],
-                    boxes=0,
-                    lines=r.get("items", [dict(qty=qty)]),
-                    billingItems=r.get("billingItems"),
-                    invoice=r.get("invoice"),
-                )
-            )
-    shipments = jobs + unposted
+        )
+    rows = shipments.report(w)
     payments = [p for p in w.of("payment").values() if w.lead or p["shop"] == w.me]
+    bills = statements(w, rows, payments)
+    if legacy:
+        data["unpostedFbs"] = shipments.legacy_output(w, rows, bills)
+    else:
+        data["shipments"] = rows
     rooms = [r for r in w.of("room").values() if room_allowed(w, r)]
     channels = set(MARKETS if w.lead else w.u["shops"]) | {r["id"] for r in rooms}
     data.update(
@@ -346,9 +331,8 @@ def snapshot(w):
         positions=list(positions(w)),
         transfers=list(transfers(w)),
         jobs=jobs,
-        unpostedFbs=unposted,
         payments=payments,
-        statements=statements(w, shipments, payments),
+        statements=bills,
         owners=list(owner_report(w)),
         returns=[
             r
@@ -379,12 +363,7 @@ def snapshot(w):
             ),
             fbsReviews=reviews,
             priceDecisions=list(w.of("price_decision").values()),
-            shipped=sum(
-                line["qty"]
-                for j in shipments
-                if j["state"] == "sent"
-                for line in j["lines"]
-            ),
+            shipped=sum(r["qty"] for r in rows),
             picking=picking(jobs),
             journal=[
                 dict(r)

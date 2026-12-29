@@ -114,6 +114,7 @@ async function api(path, args, nonce, portraitConsent) {
   const post = args !== undefined,
     raw = args instanceof File;
   const headers = { 'X-Urusov': '1', 'X-Urusov-Build': appBuild };
+  if (path === 'state') headers['X-Urusov-Shipments'] = '1';
   if (post && !raw) headers['Content-Type'] = 'application/json';
   if (portraitConsent) headers['X-Urusov-Portrait-Consent'] = portraitConsent;
   if (nonce) headers['Idempotency-Key'] = nonce;
@@ -131,6 +132,8 @@ async function api(path, args, nonce, portraitConsent) {
       await refresh();
     throw Error(out.error || 'Обнови данные');
   }
+  if (path === 'state' && out.statements && !out.shipments)
+    throw Error('Версия отчётов изменилась. Перезагрузи страницу');
   return out;
 }
 async function send(path, args, node) {

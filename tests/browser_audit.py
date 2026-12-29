@@ -11,7 +11,7 @@ from server.market_coverage import WINDOW, Coverage
 from tests.browser import main
 from tests.legal_fixture import choice
 from tests.navigation import choose_market
-from tests.sync_fixture import setup
+from tests.sync_fixture import pending_fbs, setup
 from tests.test_live import Stock
 
 SIZES = (
@@ -170,7 +170,7 @@ def audit(origin, _first):
             const good = {shop:'one',market:'Ozon',mode:'fbs',through:now,since:now-86400,state:'current'};
             const other = {...good,shop:'two',state:'off'};
             try {
-                data = {...data,today:'2027-01-02',jobs:[],unpostedFbs:[],sources:{rows:[good,other]}};
+                data = {...data,today:'2027-01-02',shipments:[],sources:{rows:[good,other]}};
                 const mixed = heroStatus().includes('Данные неполные') && !heroStatus().includes('0 пар');
                 scope = 'one';
                 const empty = heroStatus().includes('0 пар') && heroStatus().includes('00:05');
@@ -186,11 +186,11 @@ def audit(origin, _first):
             """() => {
                 const sent = (iso, qty, overrides = {}) => ({
                     mode:'fbs', state:'sent', source:'api', market:'Ozon', shop:'one',
-                    sent:Date.parse(iso)/1000, lines:[{qty}], ...overrides
+                    sent:Date.parse(iso)/1000, qty, ...overrides
                 });
                 const now = '2027-01-01T21:00:00Z';
                 const jobs = [
-                    sent(now, 1, {lateCancel:true, lines:[{qty:3, returned:1}, {qty:2}]}),
+                    sent(now, 5, {cancelled:true, returned:1, lines:[{qty:3}, {qty:2}]}),
                     sent('2027-01-01T20:59:59Z', 2),
                     sent('2026-12-27T21:00:00Z', 4),
                     sent('2026-12-27T20:59:59Z', 8),
@@ -237,7 +237,7 @@ def audit(origin, _first):
             previous=4,
             verified=False,
         )
-        receipt = fixture.view()["unpostedFbs"][0]["id"]
+        receipt = pending_fbs(fixture.view())[0]["id"]
         assert retry_fbs(account, receipt) == "review"
         page.locator(".main-photo").click()
         page.locator("dialog summary").filter(has_text="Требуют сверки").click()
@@ -351,6 +351,18 @@ def audit(origin, _first):
         assert "Сегодня отгружено ФБС" in hero.inner_text()
         assert hero.locator("strong").inner_text() == "6 пар"
         assert "Данные неполные" in hero.inner_text()
+        assert page.evaluate("""() => {
+            const saved = data.jobs;
+            try {
+                data.jobs = [];
+                const row = data.shipments[0];
+                const month = data.statements.find(r => r.shipments.includes(row.id));
+                return !('unpostedFbs' in data) && data.shipments.length === 1 &&
+                    !row.posted && row.priced && row.qty === selectedFbs().today &&
+                    month.fbs === row.qty && month.shipments.length === 1 &&
+                    billText(month).split('100-20-1').length === 2;
+            } finally {data.jobs = saved;}
+        }""")
         assert "changed" not in page.evaluate("JSON.stringify(data.sources)")
         page.route(
             "**/api/market-clock",

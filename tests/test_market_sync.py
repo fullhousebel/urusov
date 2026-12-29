@@ -23,6 +23,7 @@ from tests.sync_fixture import (
     legacy_order,
     ozon_item,
     ozon_supply,
+    pending_fbs,
     setup,
     simulated_channels,
     wb_supply,
@@ -151,7 +152,7 @@ class Acceptance(MarketCase):
             self.assertEqual(lead["jobs"], [old])
             self.assertEqual(lead["shipped"], 10)
             self.assertEqual(lead["fbsReviews"][0]["issues"], ["local_cancel", "stock"])
-            self.assertEqual(self.view(self.a)["unpostedFbs"][0]["sent"], BEFORE)
+            self.assertEqual(pending_fbs(self.view(self.a))[0]["sent"], BEFORE)
             self.assertEqual(self.statement(), [("2025-12", 10, 30000)])
             self.assertEqual(self.view(self.a)["positions"][-1]["free"], 100)
 
@@ -222,7 +223,7 @@ class Acceptance(MarketCase):
             seller = self.view(self.a)
             self.assertFalse(seller["jobs"])
             self.assertNotIn("fbsReviews", seller)
-            self.assertEqual(seller["unpostedFbs"][0]["sent"], BEFORE)
+            self.assertEqual(pending_fbs(seller)[0]["sent"], BEFORE)
         with self.assertRaises(Problem):
             self.call("progress", key=key, step="cancel", expected="ordered")
 
@@ -235,10 +236,10 @@ class Acceptance(MarketCase):
         self.assertEqual(
             self.view()["fbsReviews"][0]["issues"], ["late_order", "tariff"]
         )
-        self.assertEqual(self.view(self.a)["unpostedFbs"][0]["sent"], stamp(earlier))
+        self.assertEqual(pending_fbs(self.view(self.a))[0]["sent"], stamp(earlier))
         self.fbs["result"]["fact_delivery_date"] = "2025-12-31T20:59:59Z"
         self.assertEqual(self.sync(), {"review": 1})
-        self.assertEqual(self.view(self.a)["unpostedFbs"][0]["sent"], stamp(earlier))
+        self.assertEqual(pending_fbs(self.view(self.a))[0]["sent"], stamp(earlier))
 
     def test_relinked_seller_does_not_duplicate_receipt(self):
         self.discovery()
@@ -249,7 +250,7 @@ class Acceptance(MarketCase):
         self.account.user = new
         enable_fixture(self.account)
         self.assertEqual(self.sync(), {"review": 1})
-        self.assertEqual(self.view(new)["unpostedFbs"], [])
+        self.assertEqual(pending_fbs(self.view(new)), [])
         self.assertEqual(self.view(new)["jobs"], [])
         self.assertEqual(self.view()["shipped"], 6)
         self.assertEqual(self.statement(), [("2025-12", 6, 18000)])
@@ -820,8 +821,8 @@ class Acceptance(MarketCase):
             self.assertEqual(self.view()["jobs"], [])
         seller = self.view(self.a)
         self.assertNotIn("fbsReviews", seller)
-        self.assertEqual(seller["unpostedFbs"][0]["sent"], BEFORE)
-        self.assertEqual(self.view(self.member())["unpostedFbs"], [])
+        self.assertEqual(pending_fbs(seller)[0]["sent"], BEFORE)
+        self.assertEqual(pending_fbs(self.view(self.member())), [])
         self.assertEqual(self.view()["fbsReviews"][0]["issues"], ["stock"])
         with self.assertRaises(Problem):
             self.call(
@@ -841,7 +842,7 @@ class Acceptance(MarketCase):
         self.assertEqual(self.view()["shipped"], 6)
         self.assertEqual(self.statement(), [("2025-12", 6, 18000)])
         self.assertEqual(self.view()["positions"][-1]["physical"], 94)
-        self.assertEqual(self.view()["unpostedFbs"], [])
+        self.assertEqual(pending_fbs(self.view()), [])
         self.assertEqual(self.view()["fbsReviews"], [])
         self.assertEqual(self.view()["jobs"][0]["sent"], BEFORE)
         with transaction(False) as db:

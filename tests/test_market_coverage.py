@@ -9,6 +9,7 @@ from server.core import Work, init, transaction
 from server.market_coverage import DAY, WINDOW, Coverage
 from server.market_facts import stamp
 from tests import test_market_sync as fixture
+from tests.sync_fixture import pending_fbs
 from tests.test_market_sync import AFTER, WB, MarketCase
 
 NOW = AFTER + 600
@@ -302,7 +303,7 @@ class Sources(MarketCase):
         self.allocate(self.p, 96, bucket="held", market=WB)
         self.call("tariff", service="unit", price=None, now=AFTER - 2)
         self.sync()
-        ref = self.view()["unpostedFbs"][0]["id"]
+        ref = pending_fbs(self.view())[0]["id"]
         self.release()
         self.fbs["result"]["products"][0]["quantity"] = 8
         self.assertEqual(self.sync(), {"review": 1})

@@ -72,6 +72,10 @@ def legacy_order(lead, shop, position, qty, ref="123", market="Ozon", now=None):
         return key
 
 
+def pending_fbs(state):
+    return [s for s in state["shipments"] if s["mode"] == "fbs" and not s["posted"]]
+
+
 def simulated_channels():
     return patch.object(
         market_channels,

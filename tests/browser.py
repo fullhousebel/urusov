@@ -293,6 +293,17 @@ def run(origin, first):
         b.locator("dialog details").get_by_text("6 пар").wait_for()
         click(b, "Закрыть")
         b.locator(".finance-card").filter(has_text="180").wait_for()
+        assert b.evaluate("""() => {
+            const row = data.shipments[0];
+            const bill = data.statements.find(r => r.shipments.includes(row.id));
+            const jobs = data.jobs;
+            try {
+                data.jobs = [];
+                return row.posted && row.priced && row.id !== jobs[0].id &&
+                    selectedFbs().today === 6 && bill.billed === 18000 &&
+                    billText(bill).split('100-20-1').length === 2;
+            } finally {data.jobs = jobs;}
+        }""")
         b.locator(".finance-card").click()
         fill(b, amount=180)
         click(b, "Средства доступны к получению")

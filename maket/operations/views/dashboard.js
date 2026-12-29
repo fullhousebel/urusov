@@ -22,7 +22,7 @@ function nav() {
 }
 // Use Moscow dates even when the phone is in another time zone.
 const moscowDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' });
-function fbsSummary(jobs, today) {
+function fbsSummary(rows, today) {
   const monday = new Date(today + 'T00:00:00Z');
   monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
   const weekStart = monday.toISOString().slice(0, 10);
@@ -30,19 +30,18 @@ function fbsSummary(jobs, today) {
   const days = {};
   let week = 0,
     month = 0;
-  for (const j of jobs) {
+  for (const j of rows) {
     if (j.mode !== 'fbs' || j.state !== 'sent' || j.source !== 'api' || !j.sent) continue;
     const date = moscowDay.format(j.sent * 1000);
     if (date > today) continue;
-    const qty = sum(j.lines, (l) => l.qty);
+    const qty = j.qty;
     days[date] = (days[date] || 0) + qty;
     if (date >= weekStart) week += qty;
     if (date >= monthStart) month += qty;
   }
   return { today: days[today] || 0, week, month, days, weekStart, monthStart };
 }
-const shipmentsWithFacts = () => [...data.jobs, ...data.unpostedFbs];
-const selectedFbs = () => fbsSummary(shipmentsWithFacts().filter(selected), data.today);
+const selectedFbs = () => fbsSummary(data.shipments.filter(selected), data.today);
 
 function sourceSummary(mode, start = data.today) {
   const sources = data.sources.rows.filter((r) => selected(r) && r.mode === mode);
@@ -57,7 +56,7 @@ function sourceSummary(mode, start = data.today) {
   const missingShop =
     lead() &&
     !scope &&
-    shipmentsWithFacts().some(
+    data.shipments.some(
       (j) => selected(j) && j.mode === mode && j.source === 'api' && j.sent >= from && !covered.has(j.shop),
     );
   const complete = !marketWarning && !missingShop && fresh.length && fresh.length === sources.length;

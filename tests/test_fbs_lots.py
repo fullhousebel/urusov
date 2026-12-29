@@ -11,7 +11,7 @@ from server.__main__ import main
 from server.acceptance import retry_fbs
 from server.core import Problem, Work, init, transaction
 from server.stock import verify_lots
-from tests.sync_fixture import legacy_order, ozon_item
+from tests.sync_fixture import legacy_order, ozon_item, pending_fbs
 from tests.test_live import ITEM
 from tests.test_market_sync import BEFORE, WB, MarketCase, O
 
@@ -243,6 +243,9 @@ class Lots(MarketCase):
             self.assertCountEqual(
                 list(pool.map(run, range(3))), ["duplicate", "returned", "conflict"]
             )
+        (row,) = self.view(self.a)["shipments"]
+        self.assertEqual((row["id"], row["qty"], row["returned"]), (rid, 6, 2))
+        self.assertEqual(len(row["lines"]), len(row["invoice"]["services"]))
         self.assertEqual(self.physical(self.p, other), (98, 98))
         self.assertEqual(self.statement(), [("2025-12", 6, 18000)])
         self.full_check()
@@ -347,7 +350,7 @@ class Lots(MarketCase):
         self.assertEqual(self.sync(), {"review": 1})
         self.assertEqual(self.physical(self.p, foreign), (100, 100))
         self.assertEqual(self.receipt()["issues"], ["reserve"])
-        self.assertFalse(self.view(other)["unpostedFbs"])
+        self.assertFalse(pending_fbs(self.view(other)))
         self.assertEqual(self.statement(), [("2025-12", 6, 18000)])
 
     def test_overreserved_unrelated_position_does_not_hide_report(self):
@@ -406,7 +409,7 @@ class Lots(MarketCase):
 
         with patch.object(worker.Reader, "ozon", detail):
             self.assertEqual(self.sync(), {"review": 1})
-        pending = self.view()["unpostedFbs"][0]["id"]
+        pending = pending_fbs(self.view())[0]["id"]
         self.assertEqual(self.physical(self.p), (4,))
 
         def run(action):

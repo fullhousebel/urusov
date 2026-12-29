@@ -229,14 +229,14 @@ function billText(r) {
     who(r.shop).shops[r.market] + ' · ' + r.market + ' · ' + r.month,
     'Входящий остаток ' + rub(r.opening) + pending(r.openingPending),
     'ФБС ' + r.fbs + ' шт · ФБО ' + r.fbo + ' шт · коробов ' + r.boxes,
-    ...shipmentsWithFacts()
+    ...data.shipments
       .filter((j) => r.shipments.includes(j.id))
       .map((j) =>
         !j.invoice
-          ? dateTime(j.sent) + ' · ФБС · ' + pairs(sum(j.lines, (l) => l.qty)) + ' · стоимость уточняется'
+          ? dateTime(j.sent) + ' · ФБС · ' + pairs(j.qty) + ' · стоимость уточняется'
           : [
               dateTime(j.sent) + ' · ' + j.ref + ' · ' + (j.mode === 'fbs' ? 'ФБС' : 'ФБО'),
-              ...(j.billingItems || j.lines).map((l, i) =>
+              ...j.lines.map((l, i) =>
                 [l.model, l.sku, l.size, fee(j.invoice.services[i])].join(' '),
               ),
               j.boxes ? 'Короба ' + (j.box || '') + ' ' + fee(j.invoice.delivery) : '',
