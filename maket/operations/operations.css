@@ -142,3 +142,9 @@ nav [data-act="go:factory"] svg {transform:scaleX(-1)}
   .market-tile {padding:13px;gap:11px}
   .market-tile .market-mark {width:54px;height:54px}
 }
+.hero-caption strong.unknown {font-size:clamp(18px,5vw,23px)}
+.hero-caption small {color:#fff;font-size:12px;line-height:1.3;font-weight:550}
+.source-status {display:grid;gap:7px;min-width:0}
+.source-note {font-size:13px;font-weight:600}
+.source-row {display:grid;gap:4px;overflow-wrap:anywhere;font-size:14px}
+.source-row small {line-height:1.35}

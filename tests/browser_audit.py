@@ -164,6 +164,24 @@ def audit(origin, _first):
         page.locator(".market-context").click()
         choose_market(page)
         sweep(page, "Ozon")
+        assert page.evaluate("""() => {
+            const keep = data, previous = scope;
+            const now = Date.parse('2027-01-02T00:05:00+03:00')/1000;
+            const good = {shop:'one',market:'Ozon',mode:'fbs',through:now,since:now-86400,state:'current'};
+            const other = {...good,shop:'two',state:'off'};
+            try {
+                data = {...data,today:'2027-01-02',jobs:[],unpostedFbs:[],sources:{rows:[good,other]}};
+                const mixed = heroStatus().includes('Данные неполные') && !heroStatus().includes('0 пар');
+                scope = 'one';
+                const empty = heroStatus().includes('0 пар') && heroStatus().includes('00:05');
+                const week = !sourceSummary('fbs','2026-12-28').through;
+                good.through = now - 301;
+                const midnight = !heroStatus().includes('0 пар');
+                good.through = now;
+                good.state = 'stale';
+                return mixed && empty && week && midnight && !heroStatus().includes('0 пар');
+            } finally {data = keep;scope = previous;}
+        }""")
         assert page.evaluate(
             """() => {
                 const sent = (iso, qty, overrides = {}) => ({
@@ -332,10 +350,27 @@ def audit(origin, _first):
         hero = page.locator(".main-photo")
         assert "Сегодня отгружено ФБС" in hero.inner_text()
         assert hero.locator("strong").inner_text() == "6 пар"
+        assert "Данные неполные" in hero.inner_text()
+        assert "changed" not in page.evaluate("JSON.stringify(data.sources)")
+        page.route(
+            "**/api/market-clock",
+            lambda route: route.fulfill(status=503, json={"error": "SQLite"}),
+            times=1,
+        )
+        page.evaluate(
+            "Object.defineProperty(navigator,'onLine',{value:true, configurable:true})"
+        )
+        assert page.evaluate("navigator.onLine")
+        page.evaluate("checkMarket()")
+        assert page.evaluate("marketWarning") == "Связь не подтверждена"
+        page.evaluate("checkMarket()")
+        assert not page.evaluate("marketWarning")
+        page.evaluate("delete navigator.onLine")
         assert not page.locator('[data-act="go:orders"]').count()
         hero.click()
         page.locator("dialog summary").click()
         text = page.locator("dialog").inner_text()
+        assert text.count("Данные неполные") == 1
         for label in ("Сегодня", "С понедельника", "С начала месяца", "По дням"):
             assert label in text
         for label in (
@@ -362,7 +397,10 @@ def audit(origin, _first):
         click("Главная")
         page.get_by_role("heading", name="Главная").wait_for()
         sweep(page, "Wildberries")
-        assert page.locator(".main-photo strong").inner_text() == "0 пар"
+        assert page.locator(".main-photo strong").inner_text() == "Нет данных"
+        assert page.evaluate(
+            "data.sources.rows.every(r=>r.market==='Wildberries' && r.shop===data.me.id)"
+        )
         assert page.evaluate("[0,1,2,11,21,24].map(pairs)") == [
             "0 пар",
             "1 пара",

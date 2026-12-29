@@ -19,10 +19,12 @@ from server.core import ACTIONS, Problem, init, transaction
 from server.market_facts import stamp
 from tests import test_live
 from tests.sync_fixture import (
+    enable_fixture,
     legacy_order,
     ozon_item,
     ozon_supply,
     setup,
+    simulated_channels,
     wb_supply,
     wb_token,
 )
@@ -40,6 +42,7 @@ class MarketCase(test_live.Base):
 
     def setUp(self):
         super().setUp()
+        self.enterContext(simulated_channels())
         self.enterContext(patch.object(worker.time, "time", return_value=AFTER + 600))
         self.a = self.member()
         with patch.object(worker.time, "time", return_value=BEFORE - 50):
@@ -78,8 +81,10 @@ class MarketCase(test_live.Base):
 
     def sync(self):
         if self.account.market == WB:
-            mask = (1 << 30) | (1 << 4)
-            if self.account.fbw:
+            mask = 1 << 30
+            if self.account.mode != "fbo":
+                mask |= 1 << 4
+            if self.account.fbw and self.account.mode != "fbs":
                 mask |= 1 << 10
             self.account.token = SecretStr(wb_token(self.account.seller, mask))
 
@@ -242,6 +247,7 @@ class Acceptance(MarketCase):
         with transaction() as db:
             db.execute("UPDATE shop_bindings SET uid=? WHERE uid=?", (new, self.a))
         self.account.user = new
+        enable_fixture(self.account)
         self.assertEqual(self.sync(), {"review": 1})
         self.assertEqual(self.view(new)["unpostedFbs"], [])
         self.assertEqual(self.view(new)["jobs"], [])
@@ -252,6 +258,7 @@ class Acceptance(MarketCase):
         self.discovery()
         self.assertEqual(self.sync(), {"accepted": 1})
         self.account.warehouse = 888
+        enable_fixture(self.account)
         self.fbs["result"]["delivery_method"]["warehouse_id"] = 888
         self.assertEqual(self.sync(), {"review": 1})
         self.assertEqual(self.view()["positions"][-1]["physical"], 94)

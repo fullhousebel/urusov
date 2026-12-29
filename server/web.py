@@ -232,6 +232,8 @@ def process(request, op, raw, secure):
                 )
             require(write and op == "setup", "Сначала заверши активацию")
             return signed(auth.setup(w, args))
+        if not write and op == "market-clock":
+            return JSONResponse(views.market_status(w, clock=True))
         portrait = docs["portrait"]["status"] == "granted"
         if not write and op == "state":
             result = views.snapshot(w)

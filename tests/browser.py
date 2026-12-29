@@ -257,7 +257,11 @@ def run(origin, first):
         assert not b.get_by_text("Ручная сверка").count()
         click(b, "Закрыть")
         click(b, "Главная")
+        assert b.locator(".main-photo strong").inner_text() == "Нет данных"
+        mock_browser_sync(empty=True)
+        b.evaluate("checkMarket()")
         assert b.locator(".main-photo strong").inner_text() == "0 пар"
+        assert "Данные на" in b.locator(".main-photo").inner_text()
         assert not b.get_by_text("Весь склад · все магазины").count()
         b.locator(".main-photo").click()
         b.locator("dialog[open]").get_by_text("Сегодня", exact=True).wait_for()

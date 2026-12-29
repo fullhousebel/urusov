@@ -155,6 +155,7 @@ class Sources(MarketCase):
         self.assertFalse(older.save())
         self.assertIsNone(self.progress()["through"])
         self.account.warehouse = 888
+        fixture.enable_fixture(self.account)
         self.routes[LIST].update(has_next=False)
         self.sync()
         self.assertEqual(self.progress()["through"], NOW)

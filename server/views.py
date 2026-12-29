@@ -18,6 +18,7 @@ from .core import (
 )
 from .finance import pricing_review, statements
 from .market_coverage import source_problem
+from .market_status import market_status
 from .stock import balance, intake_allowed, item
 
 
@@ -340,6 +341,7 @@ def snapshot(w):
     rooms = [r for r in w.of("room").values() if room_allowed(w, r)]
     channels = set(MARKETS if w.lead else w.u["shops"]) | {r["id"] for r in rooms}
     data.update(
+        sources=market_status(w),
         people=list(catalogue(w)),
         positions=list(positions(w)),
         transfers=list(transfers(w)),

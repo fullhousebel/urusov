@@ -56,11 +56,12 @@ def _partition(job, quantities, products):
     return accepted, remaining
 
 
-def review(account, key):
+def review(account, key, mode):
     """Record a visible discrepancy once, without raw marketplace data."""
     with transaction() as db:
-        w = assigned(db, account)
+        w = assigned(db, account, mode)
         job = w.get("job", key)
+        require(job["mode"] == mode)
         require(job["shop"] == w.me and job["market"] == account.market)
         if job["state"] not in ("sent", "cancelled") and not job.get("review"):
             job["review"] = True
@@ -73,7 +74,7 @@ def record_fact(account, key, mode, ref, fact):
         require(fact.reference == ref)
         return import_fbs(account, fact, expected=key)
     with transaction() as db:
-        w = assigned(db, account)
+        w = assigned(db, account, mode)
         return post(w, account, key, mode, ref, fact)
 
 
@@ -490,7 +491,7 @@ def _accepted_fbs(w, account, fact, job, previous, cancelled):
 def retry_fbs(account, key):
     """Retry from stored evidence, even outside the marketplace listing window."""
     with transaction() as db:
-        w = assigned(db, account)
+        w = assigned(db, account, "fbs")
         r = w.get("receipt", key)
         require(
             r["mode"] == "fbs"
@@ -512,7 +513,7 @@ def retry_fbs(account, key):
 def import_fbs(account, fact, expected=None):
     """First sight may be after midnight, after cancellation or on a concurrent run."""
     with transaction() as db:
-        w = assigned(db, account)
+        w = assigned(db, account, "fbs")
         identity = dict(
             shop=w.me, market=account.market, mode="fbs", ref=fact.reference
         )
@@ -609,7 +610,7 @@ def link_supplies(account, candidates, blocked, problems):
     """One-to-one matches in BOTH directions, re-evaluated inside the write lock."""
     counts = Counter()
     with transaction() as db:
-        w = assigned(db, account)
+        w = assigned(db, account, "fbo")
         jobs = [
             j
             for j in w.of("job").values()
@@ -663,7 +664,7 @@ def link_supplies(account, candidates, blocked, problems):
                 # Roll back all side effects of one failed posting before continuing.
                 db.execute("SAVEPOINT supply")
                 try:
-                    work = assigned(db, account)
+                    work = assigned(db, account, "fbo")
                     job = work.get("job", options[0]["id"])
                     job["externalRef"] = ref
                     result = post(work, account, job["id"], "fbo", job["ref"], fact)
@@ -678,11 +679,11 @@ def link_supplies(account, candidates, blocked, problems):
             flagged.update(j["id"] for j in options)
             counts["review"] += 1
         if flagged:
-            work = assigned(db, account)
+            work = assigned(db, account, "fbo")
             for key in flagged:
                 job = work.get("job", key)
                 if not job.get("review"):
                     job["review"] = True
                     work.save("market_review", key, None, None)
-                    work = assigned(db, account)
+                    work = assigned(db, account, "fbo")
     return counts

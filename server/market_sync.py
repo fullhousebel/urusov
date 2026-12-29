@@ -8,10 +8,12 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlencode
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, SecretStr
 
+from . import market_channels
 from . import market_facts as facts
 from .acceptance import (
     import_fbs,
@@ -23,6 +25,7 @@ from .acceptance import (
 from .accounts import Market
 from .core import Id, Problem, Text, check, require, transaction
 from .market_access import (
+    OZON_FBO,
     OZON_FBS,
     OZON_READ,
     ROLES,
@@ -65,6 +68,8 @@ class Manifest(Strict):
 
 
 class Account(Strict):
+    mode: Literal["fbs", "fbo"] | None = None
+    _runs: dict = PrivateAttr(default_factory=dict)
     user: Id
     seller: str
     market: Market
@@ -184,17 +189,25 @@ def verify_reader(api, *, allowed=OZON_READ):
     check(token.isascii() and token.isprintable() and token.strip())
     require(seller_id(account.market, account.seller) == account.seller)
     if account.market == "Ozon":
-        api.methods = ozon_methods(api.ozon(ROLES), OZON_FBS, allowed)
+        mode = getattr(account, "mode", None)
+        required = OZON_FBO if mode == "fbo" else OZON_FBS
+        if mode:
+            allowed = allowed & (required | {ROLES})
+        api.methods = ozon_methods(api.ozon(ROLES), required, allowed)
     else:
-        supplies = bool(account.fbw)
-        wb_restrict(token, account.seller, orders=True, supplies=supplies)
+        supplies = account.mode != "fbs" and bool(account.fbw)
+        orders = account.mode != "fbo"
+        require(orders or supplies)
+        wb_restrict(token, account.seller, orders=orders, supplies=supplies)
         profile = _read(account.market, account.seller, token)
         require(
             isinstance(profile, dict)
             and isinstance(profile.get("sid"), str)
             and profile["sid"].lower() == account.seller
         )
-        api.methods = {"orders", "supplies"} if supplies else {"orders"}
+        api.methods = ({"orders"} if orders else set()) | (
+            {"supplies"} if supplies else set()
+        )
 
 
 def verify_account(api):
@@ -206,9 +219,9 @@ def verify_account(api):
         len({(p.sku, p.model, p.size) for p in account.products.values()})
         == len(account.products)
     )
-    for correction in account.fbs_corrections.values():
+    for correction in account.fbs_corrections.values() if account.mode != "fbo" else ():
         check(correction.start > 0)
-    for ref, manifest in account.fbw.items():
+    for ref, manifest in account.fbw.items() if account.mode != "fbs" else ():
         facts.numeric_ref(ref)
         check(len(set(manifest.packages)) == len(manifest.packages))
 
@@ -338,7 +351,7 @@ def discover_fbs(api, existing, attempted, receipts, coverage):
                 and fact.accepted < coverage.since
             ):
                 if known and known["state"] not in ("sent", "cancelled"):
-                    review(api.account, known["id"])
+                    review(api.account, known["id"], "fbs")
                     counts["review"] += 1
                 coverage.problems.pop(ref, None)
                 continue
@@ -362,7 +375,7 @@ def discover_fbs(api, existing, attempted, receipts, coverage):
             attempted.add(ref)
             coverage.problems[ref] = "invalid"
             if known:
-                review(api.account, known["id"])
+                review(api.account, known["id"], "fbs")
             result = "review"
         counts[result] += 1
     return counts
@@ -473,30 +486,45 @@ def check_fbo(api, jobs, settled, coverage):
         except INVALID:
             coverage.problems[ref] = "changed" if ref in settled else "invalid_supply"
             if ref not in settled:
-                review(api.account, key)
+                review(api.account, key, "fbo")
             result = "review"
         counts[result] += 1
     return counts
 
 
 def sync(account):
+    modes = (account.mode,) if account.mode else market_channels.MODES
+    require(
+        all((account.market, m) in market_channels.VERIFIED_CHANNELS for m in modes)
+    )
+    account = account.model_copy(deep=True)
+    account._runs.clear()
     api = Reader(account)
     start = facts.stamp(account.import_from) if account.import_from else api.start
-    fbs = Coverage(account, "fbs", start, api.end)
-    fbo = Coverage(account, "fbo", start, api.end)
+    passes = {m: Coverage(account, m, start, api.end) for m in modes}
+    fbs, fbo = passes.get("fbs"), passes.get("fbo")
+    for progress in passes.values():
+        progress.begin()
     try:
         verify_account(api)
-    except TRANSPORT as error:
-        fbs.reason = fbo.reason = transport_reason(error)
-        fbs.save()
-        fbo.save()
+    except TRANSPORT + INVALID as error:
+        for progress in passes.values():
+            progress.reason = (
+                transport_reason(error) if isinstance(error, TRANSPORT) else "access"
+            )
+            progress.save()
         raise
     with transaction(False) as db:
         w = assigned(db, account)
         existing, reserved, jobs, settled, receipts = {}, set(), {}, {}, {}
-        pending = fbo.old.get("retryList", False)
+        pending = fbo and fbo.old.get("retryList", False)
         for j in w.of("job").values():
-            if j["market"] != account.market or j["shop"] != w.me or j.get("parentJob"):
+            if (
+                j["mode"] not in modes
+                or j["market"] != account.market
+                or j["shop"] != w.me
+                or j.get("parentJob")
+            ):
                 continue
             if j["mode"] == "fbs":
                 if j["state"] != "cancelled" or j["ref"] not in existing:
@@ -512,7 +540,8 @@ def sync(account):
                 jobs[ref] = (j["id"], j["ref"])
         for r in w.of("receipt").values():
             if (
-                r["market"] != account.market
+                r["mode"] not in modes
+                or r["market"] != account.market
                 or r["seller"] != account.seller
                 or r.get("warehouse", account.warehouse) != account.warehouse
             ):
@@ -524,26 +553,31 @@ def sync(account):
                 receipts[r["reference"]] = r
             elif r["accepted"] and job:
                 settled[job.get("externalRef", job["ref"])] = (job["id"], job["ref"])
-    fbo.retry_list = pending
+    if fbo:
+        fbo.retry_list = pending
     counts = Counter()
     attempted = set()
-    try:
-        counts.update(discover_fbs(api, existing, attempted, receipts, fbs))
-    except INVALID:
-        fbs.reason = "incomplete_list"
-        counts["review"] += 1
-    except TRANSPORT as error:
-        fbs.reason = transport_reason(error)
-        fbs.save()
-        if pending or jobs or settled:
-            fbo.reason = "interrupted"
-            fbo.save()
-        raise
-    if not fbs.save():
-        counts["review"] += 1
-    if fbs.until < api.end and account.import_from:
-        counts["backlog"] += 1
-    if pending or jobs or settled:
+    if fbs:
+        try:
+            counts.update(discover_fbs(api, existing, attempted, receipts, fbs))
+        except INVALID:
+            fbs.reason = "incomplete_list"
+            counts["review"] += 1
+        except TRANSPORT as error:
+            fbs.reason = transport_reason(error)
+            fbs.save()
+            if fbo:
+                fbo.reason = "interrupted"
+                fbo.save()
+            raise
+        if not fbs.save():
+            counts["review"] += 1
+        if fbs.until < api.end and account.import_from:
+            counts["backlog"] += 1
+    if fbo:
+        # Without a marketplace read there is no evidence for a new boundary.
+        if not (pending or jobs or settled):
+            fbo.reason = "idle"
         try:
             if pending:
                 counts.update(discover_fbo(api, reserved, fbo))
@@ -564,11 +598,6 @@ def sync(account):
     return counts
 
 
-# A scheduled pass currently processes both schemes. No live contract has been
-# verified against warehouse acts yet. Never opt in via a credential or env flag.
-VERIFIED_MARKETS = frozenset()
-
-
 def main():
     try:
         path = Path(os.environ["CREDENTIALS_DIRECTORY"]) / "account"
@@ -576,7 +605,7 @@ def main():
             json.loads(path.read_bytes(), object_pairs_hook=unique_pairs)
         )
         check(account.import_from)
-        if account.market not in VERIFIED_MARKETS:
+        if (account.market, account.mode) not in market_channels.VERIFIED_CHANNELS:
             sys.exit(
                 "Автоматическая сверка закрыта до проверки источника по актам склада."
             )

@@ -1,13 +1,14 @@
 """Private progress of a read-only source. A coverage boundary is never a sale date."""
 
-from .core import Work, require, transaction
+from .core import Work, conflict, require, transaction
+from .market_channels import scope_for, source
 
 DAY = 86400
 WINDOW = 28 * DAY
 RECHECK = 25
 
 
-def assigned(db, account):
+def assigned(db, account, mode=None):
     w = Work(db, account.user)
     w.shop(account.user, account.market)
     require(
@@ -16,6 +17,11 @@ def assigned(db, account):
             (account.user, account.market, account.seller),
         ).fetchone()
     )
+    if mode:
+        row = source(w, scope_for(account, mode))
+        require(row and row.get("enabled") and account.mode in (None, mode))
+        if account._runs:
+            require(row["revision"] == account._runs.get(mode))
     return w
 
 
@@ -26,29 +32,23 @@ def source_problem(w, receipt):
         if receipt["mode"] == "fbs"
         else job.get("externalRef", job.get("ref"))
     )
-    for source in w.of("market_coverage").values():
-        scope = source["scope"]
+    for row in w.of("market_coverage").values():
+        scope = row["scope"]
         if (
             scope["shop"] == receipt.get("shop", job.get("shop"))
             and scope["warehouse"] == receipt.get("warehouse", scope["warehouse"])
             and all(scope[k] == receipt[k] for k in ("market", "seller", "mode"))
         ):
-            return source["problems"].get(ref)
+            return row.get("problems", {}).get(ref)
     return None
 
 
 class Coverage:
     def __init__(self, account, mode, start, end):
         self.account = account
-        self.scope = dict(
-            shop=account.user,
-            market=account.market,
-            seller=account.seller,
-            warehouse=account.warehouse,
-            mode=mode,
-        )
+        self.scope = scope_for(account, mode)
         with transaction(False) as db:
-            self.old = self.find(assigned(db, account)) or {}
+            self.old = source(assigned(db, account, mode), self.scope)
         self.end = end
         self.since = start if account.import_from else self.old.get("since", start)
         self.through = (
@@ -60,11 +60,22 @@ class Coverage:
         self.retry_list = self.old.get("retryList", False)
         self.reason = None
 
-    def find(self, w):
-        return next(
-            (r for r in w.of("market_coverage").values() if r["scope"] == self.scope),
-            None,
-        )
+    def begin(self):
+        # Record the attempt before I/O. A killed process leaves an unfinished
+        # run, never a new successful coverage boundary.
+        with transaction() as db:
+            w = assigned(db, self.account)
+            row = source(w, self.scope)
+            conflict(
+                row
+                and row.get("enabled")
+                and row["revision"] == self.old["revision"]
+                and (row.get("checked") or 0) <= self.end
+            )
+            row.update(revision=row["revision"] + 1, checked=self.end, running=True)
+            w.save("market_attempt", row["id"], None, None)
+            self.old = row
+            self.account._runs[self.scope["mode"]] = row["revision"]
 
     def windows(self):
         """One bounded catch-up window plus the rolling window, overlap at least a day."""
@@ -93,12 +104,13 @@ class Coverage:
         """Compare revisions under the write lock. A stale pass cannot erase a gap."""
         with transaction() as db:
             w = assigned(db, self.account)
-            row = self.find(w)
-            if (row or {}).get("revision", 0) != self.old.get("revision", 0):
+            row = source(w, self.scope)
+            if (
+                not row
+                or not row.get("enabled")
+                or row["revision"] != self.old["revision"]
+            ):
                 return False
-            if row is None:
-                key = w.new("market_coverage", scope=self.scope)
-                row = w.get("market_coverage", key)
             reason = self.reason or ("detail" if self.problems else None)
             if not reason:
                 self.through = max(self.through or 0, self.until)
@@ -114,6 +126,9 @@ class Coverage:
                 since=self.since,
                 through=self.through,
                 checked=self.end,
+                finished=w.now,
+                running=False,
+                needsCheck=False,
                 gaps=gaps,
                 problems=self.problems,
                 # Interrupted detail batches must resume at the previous cursor.
@@ -121,4 +136,6 @@ class Coverage:
                 retryList=self.retry_list,
             )
             w.save("market_coverage", row["id"], None, None)
+            if self.account._runs:
+                self.account._runs[self.scope["mode"]] = row["revision"]
             return True

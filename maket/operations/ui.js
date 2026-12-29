@@ -104,6 +104,12 @@ function sheet(label, body) {
   if (!dialog.open) dialog.showModal();
   el('.sheet-body').scrollTop = 0;
 }
+function deadline(ms) {
+  if (AbortSignal.timeout) return AbortSignal.timeout(ms);
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+}
 async function api(path, args, nonce, portraitConsent) {
   const post = args !== undefined,
     raw = args instanceof File;
@@ -113,6 +119,7 @@ async function api(path, args, nonce, portraitConsent) {
   if (nonce) headers['Idempotency-Key'] = nonce;
   const r = await fetch('/api/' + path, {
     method: post ? 'POST' : 'GET',
+    signal: path === 'state' ? deadline(15000) : undefined,
     headers,
     body: post ? (raw ? args : JSON.stringify(args)) : undefined,
     cache: 'no-store',
@@ -120,7 +127,8 @@ async function api(path, args, nonce, portraitConsent) {
   const out = await r.json();
   if (!r.ok) {
     if (r.status === 401 && path !== 'login') signedOut();
-    if (r.status === 428 || (r.status === 409 && (path === 'agreements' || path === 'avatar'))) await refresh();
+    if (r.status === 428 || (r.status === 409 && (path === 'agreements' || path === 'avatar')))
+      await refresh();
     throw Error(out.error || 'Обнови данные');
   }
   return out;
@@ -149,7 +157,13 @@ function signedOut() {
 }
 async function refresh(next = page, nextMarket = market, nextScope = scope) {
   const previous = data;
-  data = await api('state');
+  try {
+    data = await api('state');
+    marketWarning = '';
+  } catch (error) {
+    if (data?.sources && market) warnMarket('Связь не подтверждена');
+    throw error;
+  }
   // Apply context only after a successful refresh. Never infer a selection
   // from the first assigned shop, even for a single-market account.
   const entering = !previous?.me || previous.setup || previous.me.id !== data.me?.id;
@@ -267,6 +281,64 @@ window.addEventListener('pagehide', (event) => {
 document.addEventListener('input', (event) => {
   if (event.target.form) event.target.form.dataset.dirty = '1';
 });
+// Only the authenticated revision is polled. Never replace a form or a dialog in use.
+let marketWarning = '',
+  pollingMarket = false;
+function warnMarket(text) {
+  marketWarning = text;
+  const caption = el('.hero-caption');
+  if (caption) caption.innerHTML = heroStatus();
+  const totals = el('dialog .fbs-totals');
+  if (totals) totals.innerHTML = fbsTotals(selectedFbs());
+  document.querySelectorAll('.source-note').forEach((n) => (n.textContent = text));
+}
+async function checkMarket() {
+  if (
+    pollingMarket ||
+    busy ||
+    document.hidden ||
+    !market ||
+    !data?.sources ||
+    !['jobs', 'home'].includes(page)
+  )
+    return;
+  const snapshot = data;
+  pollingMarket = true;
+  try {
+    const response = await fetch('/api/market-clock', {
+      cache: 'no-store',
+      signal: deadline(8000),
+    });
+    if (snapshot !== data || busy) return;
+    if (response.status === 401) return signedOut();
+    if (!response.ok && response.status !== 428 && response.status !== 403) throw Error();
+    const pulse = response.ok ? await response.json() : {};
+    if (snapshot !== data || busy) return;
+    if (response.ok && pulse.user !== me().id) return signedOut();
+    if (snapshot.sources.version === pulse.version && !marketWarning) return;
+    if (response.ok && (dialog.open || el('form:focus-within, form[data-dirty]'))) {
+      warnMarket('Данные изменились. Обнови страницу');
+      return;
+    }
+    if (!response.ok) signedOut();
+    busy = true;
+    try {
+      await refresh();
+    } finally {
+      busy = false;
+    }
+  } catch {
+    if (snapshot === data) warnMarket('Связь не подтверждена');
+  } finally {
+    pollingMarket = false;
+  }
+}
+setInterval(checkMarket, 60000);
+window.addEventListener('online', checkMarket);
+window.addEventListener('offline', () => {
+  if (data?.sources && market) warnMarket('Связь не подтверждена');
+});
+
 document.addEventListener('visibilitychange', () => {
   if (
     !document.hidden &&

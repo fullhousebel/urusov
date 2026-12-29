@@ -149,6 +149,7 @@ function shipments(mode) {
     title(fbo ? 'Поставки ФБО' : 'Заказы ФБС') +
     stack(
       create +
+        (fbo ? sourceDetails(mode) : '') +
         pick +
         list(
           rows.filter((j) => !done(j)),

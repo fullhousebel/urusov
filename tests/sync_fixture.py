@@ -7,7 +7,7 @@ import time
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from server import market_sync
+from server import market_channels, market_sync
 from server.acceptance import Fact, record_fact
 from server.core import Work, conflict, transaction
 from server.shop_names import bind
@@ -72,19 +72,42 @@ def legacy_order(lead, shop, position, qty, ref="123", market="Ozon", now=None):
         return key
 
 
+def simulated_channels():
+    return patch.object(
+        market_channels,
+        "VERIFIED_CHANNELS",
+        frozenset((m, k) for m in ("Ozon", "Wildberries") for k in ("fbs", "fbo")),
+    )
+
+
+def enable_fixture(account):
+    with simulated_channels():
+        for mode in market_channels.MODES:
+            scope = market_channels.scope_for(account, mode)
+            with transaction(False) as db:
+                row = market_channels.source(Work(db, account.user), scope)
+            if row is None:
+                market_channels.switch(
+                    market_channels.Switch(**scope, enabled=True, epoch=0)
+                )
+    return account
+
+
 def setup(job, seller="123456"):
     with transaction() as db:
         bind(db, job["shop"], job["market"], seller)
-    return market_sync.Account(
-        user=job["shop"],
-        market=job["market"],
-        seller=seller,
-        warehouse=777,
-        token=secrets.token_urlsafe(24),
-        products={
-            str(i): {k: line[k] for k in ("sku", "model", "size")}
-            for i, line in enumerate(job["lines"], 1)
-        },
+    return enable_fixture(
+        market_sync.Account(
+            user=job["shop"],
+            market=job["market"],
+            seller=seller,
+            warehouse=777,
+            token=secrets.token_urlsafe(24),
+            products={
+                str(i): {k: line[k] for k in ("sku", "model", "size")}
+                for i, line in enumerate(job["lines"], 1)
+            },
+        )
     )
 
 
@@ -117,13 +140,17 @@ def ozon_item(ref, qty, actual):
     )
 
 
-def mock_browser_sync():
+def mock_browser_sync(*, empty=False):
     with transaction(False) as db:
         assert not db.execute("SELECT 1 FROM records WHERE kind='job'").fetchone()
         position = json.loads(
             db.execute("SELECT data FROM records WHERE kind='position'").fetchone()[0]
         )
     account = setup(dict(shop=position["holder"], market="Ozon", lines=[position]))
+    account.mode = "fbs"
+    account.import_from = datetime.fromtimestamp(
+        int(time.time()) - 32 * 86400, timezone.utc
+    ).isoformat()
     answer = ozon_item("100-20-1", 6, int(time.time()))
 
     def read(host, path, body):
@@ -134,11 +161,17 @@ def mock_browser_sync():
             }
         if path == "/v4/posting/fbs/list":
             assert body["filter"]["warehouse_ids"] == ["777"]
-            return dict(has_next=False, postings=[answer["result"]])
+            return dict(has_next=False, postings=[] if empty else [answer["result"]])
         assert path == "/v3/posting/fbs/get" and body == {"posting_number": "100-20-1"}
         return answer
 
-    with patch.object(market_sync.Reader, "_request", side_effect=read):
+    with (
+        simulated_channels(),
+        patch.object(market_sync.Reader, "_request", side_effect=read),
+    ):
+        if empty:
+            assert market_sync.sync(account) == {}
+            return
         assert market_sync.sync(account) == {"accepted": 1}
         assert market_sync.sync(account) == {"duplicate": 1}
 
