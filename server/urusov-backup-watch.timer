@@ -1,0 +1,11 @@
+[Unit]
+Description=Check URUSOV daily backups from the independent observer
+
+[Timer]
+OnCalendar=*-*-* *:00/10:00 UTC
+AccuracySec=15s
+Persistent=true
+Unit=urusov-backup-watch.service
+
+[Install]
+WantedBy=timers.target

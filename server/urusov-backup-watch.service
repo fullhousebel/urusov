@@ -1,0 +1,27 @@
+[Unit]
+Description=URUSOV independent backup observer (off-host only)
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=!/var/lib/urusov/warehouse.sqlite3
+
+[Service]
+Type=oneshot
+User=urusov-watch
+WorkingDirectory=/opt/urusov-watch/current
+EnvironmentFile=/etc/urusov-watch/watch.env
+Environment=AWS_EC2_METADATA_DISABLED=true
+LoadCredential=reader:/etc/urusov-watch/s3.read
+LoadCredential=ssh:/etc/urusov-watch/ssh.key
+LoadCredential=notify:/etc/urusov-watch/notify
+ExecStart=/opt/urusov-watch/venv/bin/python -B -m server.backup_watch
+TimeoutStartSec=9min
+StateDirectory=urusov-watch
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/var/lib/urusov -/var/lib/urusov-s3 -/etc/urusov
+LimitCORE=0

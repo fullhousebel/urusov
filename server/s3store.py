@@ -224,3 +224,90 @@ def download(client, config, receipt, folder):
             dest.unlink(missing_ok=True)
             raise
     return dest
+
+
+def _pages(client, operation, marker, **args):
+    """Missing/unfinished pages cannot be interpreted as zero billable bytes."""
+    more = True
+    seen = set()
+    for page in client.get_paginator(operation).paginate(**args):
+        if not more or type(page.get("IsTruncated")) is not bool:
+            raise ValueError("incomplete listing")
+        more = page["IsTruncated"]
+        if more:
+            cursor = tuple(page.get(k) for k in marker)
+            if not cursor[0] or cursor in seen:
+                raise ValueError("invalid cursor")
+            seen.add(cursor)
+        yield page
+    if more:
+        raise ValueError("incomplete listing")
+
+
+def bucket_usage(client, bucket):
+    """Observer only. A dedicated bucket, all prefixes, no writes or ACL changes."""
+
+    def size(row):
+        n = row["Size"]
+        if type(n) is not int or n < 0:
+            raise ValueError("bad size")
+        return n
+
+    current = previous = markers = marker_bytes = 0
+    pending = uploads = parts = objects = versions = 0
+    for page in _pages(
+        client,
+        "list_object_versions",
+        ("NextKeyMarker", "NextVersionIdMarker"),
+        Bucket=bucket,
+    ):
+        for row in page.get("Versions", []):
+            if type(row.get("IsLatest")) is not bool:
+                raise ValueError("bad version")
+            if row["IsLatest"]:
+                current += size(row)
+                objects += 1
+            else:
+                previous += size(row)
+                versions += 1
+        for row in page.get("DeleteMarkers", []):
+            markers += 1
+            marker_bytes += len(row["Key"].encode("utf-8"))
+    # Catch providers which return an empty or partial versions response.
+    if inventory(client, dict(bucket=bucket, prefix="")) != dict(
+        objects=objects, bytes=current
+    ):
+        raise ValueError("inconsistent listings")
+
+    for page in _pages(
+        client,
+        "list_multipart_uploads",
+        ("NextKeyMarker", "NextUploadIdMarker"),
+        Bucket=bucket,
+    ):
+        for upload in page.get("Uploads", []):
+            uploads += 1
+            for batch in _pages(
+                client,
+                "list_parts",
+                ("NextPartNumberMarker",),
+                Bucket=bucket,
+                Key=upload["Key"],
+                UploadId=upload["UploadId"],
+            ):
+                for part in batch.get("Parts", []):
+                    parts += 1
+                    pending += size(part)
+
+    return dict(
+        objects=objects,
+        current=current,
+        versions=versions,
+        previous=previous,
+        markers=markers,
+        marker_bytes=marker_bytes,
+        uploads=uploads,
+        parts=parts,
+        pending=pending,
+        total=current + previous + pending + marker_bytes,
+    )

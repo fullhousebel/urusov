@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -18,7 +19,7 @@ from botocore.exceptions import ClientError
 from moto.moto_server.werkzeug_app import create_backend_app
 from werkzeug.serving import WSGIRequestHandler, make_server
 
-from server import archive, s3store
+from server import archive, backup_watch, s3store
 from server.accounts import bootstrap, session
 from server.backup import restore
 from server.core import init, transaction
@@ -198,6 +199,7 @@ class S3(unittest.TestCase):
         # Probe uses a new file regardless of the database configured above.
         probe = archive.trial(self.state, self.client, self.config, 10**9, self.public)
         self.assertTrue(probe["trial"])
+        self.assertIsNone(archive.watch_status(self.state)["daily"])
         self.assertEqual(probe["objects"], 2)
         self.assertEqual(receipt, json.loads((self.state / "last.json").read_text()))
         downloaded = s3store.download(self.client, self.config, probe, self.folder)
@@ -209,6 +211,72 @@ class S3(unittest.TestCase):
                 db.execute("SELECT login FROM users").fetchall(), [("recovery-check",)]
             )
             self.assertEqual(db.execute("SELECT * FROM photos").fetchall(), [])
+
+    def test_external_daily_read_and_offline_restore_evidence(self):
+        init()
+        with transaction() as db:
+            bootstrap(db, "isolated", secrets.token_urlsafe(24))
+        archive.stage(self.staging, self.folder / "none", self.public)
+        with (
+            patch.dict(os.environ, URUSOV_WATCH_MAIL="1"),
+            patch.object(archive, "notify") as mail,
+        ):
+            result = archive.publish(
+                self.staging, self.state, self.client, self.config, 10**9
+            )
+        daily = archive.watch_status(self.state)["daily"]
+        mail.assert_called_once_with("probe", daily["probe"])
+        self.assertNotIn("recipient", daily)
+        checked = backup_watch.verify_daily(
+            self.client, self.config, daily, None, result["scope"], int(time.time())
+        )
+        self.assertEqual(checked["name"], result["name"])
+        copy = s3store.download(self.client, self.config, result, self.folder)
+        dest = self.folder / "isolated.sqlite3"
+        proof = self.folder / "proof.json"
+        args = [
+            "drill",
+            str(self.state / "daily.json"),
+            str(copy),
+            str(dest),
+            str(proof),
+        ]
+        with self.assertRaises(subprocess.CalledProcessError):
+            archive.run(args)
+        self.assertFalse(proof.exists())
+        with patch.dict(os.environ, GNUPGHOME=str(self.recovery)):
+            archive.run(args)
+            with self.assertRaises(ValueError):
+                archive.run(args)
+        doc = json.loads(proof.read_bytes())
+        self.assertTrue(doc["restored"])
+        self.assertEqual(doc["name"], result["name"])
+        self.assertEqual(doc["scope"], result["scope"])
+        self.assertTrue(dest.is_file())
+
+    def test_observer_counts_live_versions_and_unfinished_uploads(self):
+        bucket = self.bucket
+        self.client.put_bucket_versioning(
+            Bucket=bucket, VersioningConfiguration={"Status": "Enabled"}
+        )
+        for value in (b"old", b"data"):
+            self.client.put_object(Bucket=bucket, Key="elsewhere/key", Body=value)
+        upload = self.client.create_multipart_upload(Bucket=bucket, Key="upload")[
+            "UploadId"
+        ]
+        self.client.upload_part(
+            Bucket=bucket, Key="upload", PartNumber=1, UploadId=upload, Body=b"hold"
+        )
+        metrics = s3store.bucket_usage(self.client, bucket)
+        self.assertEqual(
+            (
+                metrics["current"],
+                metrics["previous"],
+                metrics["pending"],
+                metrics["total"],
+            ),
+            (4, 3, 4, 11),
+        )
 
     def test_failed_readback(self):
         with patch.object(
