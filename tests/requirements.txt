@@ -1,5 +1,5 @@
 -r ../server/requirements.txt
-httpx==0.28.1
+httpx2==2.18.4
 playwright==1.62.0
 -r ../server/requirements-backup.txt
 moto[s3]==5.2.7
