@@ -6,7 +6,7 @@ from unittest.mock import patch
 from server import market_channels as channels
 from server import market_sync as worker
 from server.acceptance import Fact, import_fbs
-from server.core import Problem, transaction
+from server.core import Problem, Work, transaction
 from server.market_access import OZON_FBO, OZON_FBS, ROLES
 from server.market_coverage import WINDOW, Coverage
 from server.market_status import STALE_AFTER
@@ -40,6 +40,56 @@ class Status(MarketCase):
             and r["market"] == self.account.market
             and r["mode"] == mode
         )
+
+    def test_legacy_listing_does_not_confirm_a_shipment_or_refresh_api(self):
+        self.discovery()
+        source = self.status()
+        key = self.allocate(self.p, 10)
+        self.assertEqual(self.status(), source)
+        # Reproduce an old observation retained in SQLite, without registering
+        # the retired command or giving it any new API route.
+        with transaction() as db:
+            work = Work(db, self.a, NOW)
+            work.get("allocation", key).update(
+                reported=66, status="listed", checked=NOW
+            )
+            work.save("reconcile", key, None, None)
+        for user in (self.lead, self.a):
+            with self.assertRaises(Problem):
+                self.call(
+                    "reconcile",
+                    user,
+                    position=self.p,
+                    market=O,
+                    reported=66,
+                    status="listed",
+                )
+
+        def placement(now):
+            positions = self.view(self.a, now=now)["positions"]
+            return next(
+                a for p in positions for a in p["allocations"] if a["id"] == key
+            )
+
+        self.assertTrue(placement(NOW)["mismatch"])
+        self.assertEqual(placement(NOW)["status"], "listed")
+        self.assertEqual(placement(NOW + 900)["status"], "unknown")
+        self.assertEqual(self.status(), source)
+        self.assertFalse(self.view()["shipments"])
+        self.assertEqual(self.view()["shipped"], 0)
+        self.assertEqual(self.sync(), {"accepted": 1})
+        self.assertEqual(self.sync(), {"duplicate": 1})
+        self.assertEqual(self.view()["shipped"], 6)
+        self.assertEqual(self.view()["positions"][-1]["physical"], 94)
+        self.assertEqual(self.view()["jobs"][0]["invoice"]["total"], 18000)
+        with transaction(False) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT COUNT(*) FROM journal WHERE action='reconcile' AND target=?",
+                    (key,),
+                ).fetchone()[0],
+                1,
+            )
 
     def test_empty_success_is_neither_a_handover_nor_a_permanent_zero(self):
         self.discovery()
