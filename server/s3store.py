@@ -1,5 +1,6 @@
 """Private S3 transport. No ACL, delete, presigning, or ambient credentials."""
 
+import base64
 import hashlib
 import logging
 import os
@@ -18,7 +19,7 @@ NAME = re.compile(r"urusov-\d{8}T\d{6}Z-[a-f0-9]{24}-(\d{1,10})-([a-f0-9]{64})\.
 PREFIX = re.compile(r"(?:[a-zA-Z0-9_-]+/)+")
 
 
-def digest(stream, output=None, limit=MAX_BYTES):
+def digest(stream, output=None, limit=MAX_BYTES, *, transport_md5=None):
     h = hashlib.sha256()
     size = 0
     while part := stream.read(CHUNK):
@@ -26,6 +27,8 @@ def digest(stream, output=None, limit=MAX_BYTES):
         if size > limit:
             raise ValueError("object size")
         h.update(part)
+        if transport_md5 is not None:
+            transport_md5.update(part)
         if output is not None:
             output.write(part)
     if not size:
@@ -125,6 +128,25 @@ def get_verified(client, bucket, key, expected, output=None):
             time.sleep(2**attempt)
 
 
+def _put_encrypted(client, bucket, key, path, expected):
+    # Yandex default Object Lock requires Content-MD5. SHA-256 remains the
+    # receipt and readback check. Compute both on the same encrypted stream.
+    checksum = hashlib.md5(usedforsecurity=False)
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+        if digest(stream, transport_md5=checksum) != expected:
+            raise ValueError("staged file changed")
+        stream.seek(0)
+        client.put_object(
+            Bucket=bucket,
+            Key=key,
+            Body=stream,
+            ContentLength=expected[0],
+            ContentMD5=base64.b64encode(checksum.digest()).decode("ascii"),
+            ContentType="application/octet-stream",
+            IfNoneMatch="*",
+        )
+
+
 def check_trial(client, config, path, receipt):
     """Probe only the freshly generated synthetic object, never an old backup."""
     from botocore.exceptions import ClientError
@@ -140,15 +162,9 @@ def check_trial(client, config, path, receipt):
         response["Body"].close()
         raise ValueError("public read")
     try:
-        with path.open("rb") as f:
-            client.put_object(
-                Bucket=config["bucket"],
-                Key=key,
-                Body=f,
-                ContentLength=receipt["size"],
-                ContentType="application/octet-stream",
-                IfNoneMatch="*",
-            )
+        _put_encrypted(
+            client, config["bucket"], key, path, (receipt["size"], receipt["sha256"])
+        )
     except ClientError as error:
         if error.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
             raise
@@ -178,18 +194,7 @@ def upload(client, config, path, expected):
         + f"-{expected[0]}-{expected[1]}.gpg"
     )
     key = config["prefix"] + name
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
-        if digest(stream) != expected:
-            raise ValueError("staged file changed")
-        stream.seek(0)
-        client.put_object(
-            Bucket=bucket,
-            Key=key,
-            Body=stream,
-            ContentLength=expected[0],
-            ContentType="application/octet-stream",
-            IfNoneMatch="*",
-        )
+    _put_encrypted(client, bucket, key, path, expected)
     get_verified(client, bucket, key, expected)
     usage = inventory(client, config)
     if usage["bytes"] < expected[0] or not usage["objects"]:

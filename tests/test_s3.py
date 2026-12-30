@@ -1,6 +1,8 @@
 """Loopback S3 over TLS, independent temporary GPG homes and a synthetic database."""
 
+import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -18,6 +20,7 @@ from unittest.mock import Mock, patch
 from botocore.exceptions import ClientError
 from moto.moto_server.werkzeug_app import create_backend_app
 from werkzeug.serving import WSGIRequestHandler, make_server
+from werkzeug.wrappers import Request, Response
 
 from server import archive, backup_watch, s3store
 from server.accounts import bootstrap, session
@@ -28,6 +31,29 @@ from server.core import init, transaction
 class Quiet(WSGIRequestHandler):
     def log(self, *args, **kwargs):
         pass
+
+
+def strict_puts(app):
+    """Check the actual TLS request before Moto handles conditional writes."""
+
+    def handle(environ, start_response):
+        req = Request(environ)
+        if req.method == "PUT" and req.path.endswith(".gpg"):
+            body = req.get_data()
+            checksum = hashlib.md5(body, usedforsecurity=False).digest()
+            if req.headers.get("Content-MD5") != base64.b64encode(checksum).decode():
+                error = Response(
+                    "<Error><Code>BadDigest</Code></Error>",
+                    status=400,
+                    content_type="application/xml",
+                )
+                return error(environ, start_response)
+            if req.headers.get("If-None-Match") != "*":
+                return Response(status=403)(environ, start_response)
+            environ["wsgi.input"] = io.BytesIO(body)
+        return app(environ, start_response)
+
+    return handle
 
 
 def call(*args, home=None):
@@ -93,7 +119,7 @@ class S3(unittest.TestCase):
         server = make_server(
             "127.0.0.1",
             0,
-            create_backend_app("s3"),
+            strict_puts(create_backend_app("s3")),
             ssl_context=(str(cert), str(key)),
             request_handler=Quiet,
         )
@@ -160,7 +186,13 @@ class S3(unittest.TestCase):
         name = self.config["prefix"] + receipt["name"]
         with self.assertRaises(ClientError) as exists:
             self.client.put_object(
-                Bucket=self.bucket, Key=name, Body=b"collision", IfNoneMatch="*"
+                Bucket=self.bucket,
+                Key=name,
+                Body=b"collision",
+                ContentMD5=base64.b64encode(
+                    hashlib.md5(b"collision", usedforsecurity=False).digest()
+                ).decode(),
+                IfNoneMatch="*",
             )
         self.assertEqual(
             exists.exception.response["ResponseMetadata"]["HTTPStatusCode"], 412
@@ -211,6 +243,50 @@ class S3(unittest.TestCase):
                 db.execute("SELECT login FROM users").fetchall(), [("recovery-check",)]
             )
             self.assertEqual(db.execute("SELECT * FROM photos").fetchall(), [])
+
+    def test_bad_digest_cannot_approve_either_trial_put(self):
+        for fail_at in (1, 2):
+            calls = 0
+
+            def damage(params, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == fail_at:
+                    if fail_at == 1:
+                        params.pop("ContentMD5")
+                    else:
+                        params["ContentMD5"] = base64.b64encode(bytes(16)).decode()
+
+            events = self.client.meta.events
+            event = "before-parameter-build.s3.PutObject"
+            events.register(event, damage)
+            try:
+                with self.assertRaises(ClientError) as error:
+                    archive.trial(
+                        self.state, self.client, self.config, 10**9, self.public
+                    )
+            finally:
+                events.unregister(event, damage)
+            self.assertEqual(calls, fail_at)
+            self.assertEqual(error.exception.response["Error"]["Code"], "BadDigest")
+            self.assertEqual(list(self.state.iterdir()), [])
+            self.assertEqual(
+                s3store.inventory(self.client, self.config)["objects"], fail_at - 1
+            )
+
+    def test_multiple_chunks_and_changed_staging_file(self):
+        body = secrets.token_bytes(2 * s3store.CHUNK + 7)
+        path = self.staging / "snapshot.gpg"
+        path.write_bytes(body)
+        expected = len(body), hashlib.sha256(body).hexdigest()
+        receipt = s3store.upload(self.client, self.config, path, expected)
+        self.assertEqual(receipt["sha256"], expected[1])
+        with path.open("r+b") as stream:
+            stream.seek(-1, os.SEEK_END)
+            stream.write(bytes([body[-1] ^ 1]))
+        with self.assertRaisesRegex(ValueError, "staged file changed"):
+            s3store.upload(self.client, self.config, path, expected)
+        self.assertEqual(s3store.inventory(self.client, self.config)["objects"], 1)
 
     def test_external_daily_read_and_offline_restore_evidence(self):
         init()
