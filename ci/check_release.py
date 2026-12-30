@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 REQUIREMENTS = (
     "server/requirements.txt",
     "server/requirements-backup.txt",
+    "server/requirements-probe.txt",
     "tests/requirements.txt",
 )
 SUITES = (
@@ -128,6 +129,11 @@ def run(image, src, name, command, expected):
         done
         test -x "$CHROMIUM"
         python -c 'import sys; assert sys.version_info[:2] == (3, 12) and __debug__'
+        if [ "$1" = unittest ]; then
+          /opt/requirements/bin/python -B -c 'import server.web'
+          /opt/requirements-backup/bin/python -B -c 'import server.archive, server.backup_watch, boto3'
+          /opt/requirements-probe/bin/python -B -m unittest -q tests.test_ozon_probe >/dev/null 2>&1
+        fi
         exec python -B -u -m "$@"
         """,
             "check",

@@ -13,10 +13,11 @@ from unittest.mock import patch
 from pydantic import SecretStr
 
 from server import market_sync as worker
+from server import ozon_probe
 from server.__main__ import main
 from server.acceptance import Fact, record_fact
 from server.core import ACTIONS, Problem, init, transaction
-from server.market_facts import stamp
+from server.market_access import OZON_FBS, OZON_READ, ROLES, stamp
 from tests import test_live
 from tests.sync_fixture import (
     enable_fixture,
@@ -44,9 +45,9 @@ class MarketCase(test_live.Base):
     def setUp(self):
         super().setUp()
         self.enterContext(simulated_channels())
-        self.enterContext(patch.object(worker.time, "time", return_value=AFTER + 600))
+        self.enterContext(patch("time.time", return_value=AFTER + 600))
         self.a = self.member()
-        with patch.object(worker.time, "time", return_value=BEFORE - 50):
+        with patch("time.time", return_value=BEFORE - 50):
             self.p = self.receive()
         self.call("tariff", service="unit", price=3000, now=BEFORE - 100)
         self.call("tariff", service="box", price=20000, now=BEFORE - 100)
@@ -76,7 +77,7 @@ class MarketCase(test_live.Base):
                 )
         self.account = setup(self.view()["jobs"][0], SELLERS[market])
         self.profile = {"sid": SELLERS[WB]}
-        self.roles = {"roles": [{"methods": sorted(worker.OZON_READ)}]}
+        self.roles = {"roles": [{"methods": sorted(OZON_READ)}]}
         self.fbs = ozon_item("123", n, BEFORE)
         self.routes = {"/v3/posting/fbs/get": self.fbs}
 
@@ -99,20 +100,20 @@ class MarketCase(test_live.Base):
             return self.routes[path]
 
         with (
-            patch.object(worker, "_read", return_value=self.profile),
+            patch("server.market_reader.read_profile", return_value=self.profile),
             patch.object(worker.Reader, "_request", side_effect=read),
         ):
             return dict(worker.sync(self.account))
 
     def discovery(self, market=O):
-        with patch.object(worker.time, "time", return_value=BEFORE - 100):
+        with patch("time.time", return_value=BEFORE - 100):
             self.p = self.receive(item=dict(test_live.ITEM, sku="new"))
         position = self.view(self.a)["positions"][-1]
         self.account = setup(
             dict(shop=self.a, market=market, lines=[position]), SELLERS[market]
         )
         self.profile = {"sid": SELLERS[WB]}
-        self.roles = {"roles": [{"methods": sorted(worker.OZON_READ)}]}
+        self.roles = {"roles": [{"methods": sorted(OZON_READ)}]}
         self.fbs = ozon_item("100-20-1", 6, BEFORE)
         self.routes = {
             "/v4/posting/fbs/list": dict(has_next=False, postings=[self.fbs["result"]]),
@@ -137,6 +138,33 @@ class MarketCase(test_live.Base):
 
 
 class Acceptance(MarketCase):
+    def test_isolated_probe_matches_recorded_shipment(self):
+        self.discovery()
+        self.account.mode = "fbs"
+        self.account.import_from = "2025-12-31T20:00:00Z"
+        self.roles = {"roles": [{"methods": sorted(OZON_FBS | {ROLES})}]}
+        config = ozon_probe.Probe(
+            seller=self.account.seller,
+            warehouse=self.account.warehouse,
+            token=self.account.token,
+            import_from=self.account.import_from,
+        )
+        with patch.object(
+            worker.Reader,
+            "_request",
+            side_effect=lambda host, path, body: (
+                self.roles if path == ROLES else self.routes[path]
+            ),
+        ):
+            result = ozon_probe.inspect(config)
+        self.assertFalse(self.view()["jobs"])
+        self.assertEqual(self.sync(), result["counts"])
+        self.assertEqual(self.sync(), {"duplicate": 1})
+        self.assertEqual(self.view()["jobs"][0]["sent"], BEFORE)
+        self.assertEqual(
+            result["pairs_by_moscow_day"], {"2025-12-31": self.view()["shipped"]}
+        )
+
     def test_local_cancel_then_handover_with_unavailable_stock(self):
         # This particular lot arrived after handover and cannot cover the release.
         self.p = self.receive(item=dict(test_live.ITEM, sku="late"))
@@ -477,7 +505,7 @@ class Acceptance(MarketCase):
 
     def test_wb_no_substitution_of_scan(self):
         self.prepare("fbs", WB, 1)
-        with patch.object(worker.time, "time", return_value=AFTER + 600):
+        with patch("time.time", return_value=AFTER + 600):
             path = f"/api/v3/orders?limit=1000&next=0&dateFrom={AFTER + 600 - 28 * 86400}&dateTo={AFTER + 600}"
             self.routes = {
                 path: dict(
@@ -500,9 +528,9 @@ class Acceptance(MarketCase):
 
     def test_transport_no_redirect_or_secrets(self):
         self.prepare()
-        with patch.object(worker.http.client, "HTTPSConnection") as connector:
+        with patch("http.client.HTTPSConnection") as connector:
             api = worker.Reader(self.account)
-            api.methods = worker.OZON_READ
+            api.methods = OZON_READ
             with self.assertRaises(Problem):
                 api.ozon("/v1/supply-order/act/accept", supply_id=123)
             connector.assert_not_called()
@@ -836,7 +864,7 @@ class Acceptance(MarketCase):
         self.call("tariff", service="unit", price=9900, now=AFTER)
         self.release()
         self.routes["/v4/posting/fbs/list"]["postings"] = []
-        with patch.object(worker.time, "time", return_value=AFTER + 40 * 86400):
+        with patch("time.time", return_value=AFTER + 40 * 86400):
             self.assertEqual(self.sync(), {"accepted": 1})
             self.assertEqual(self.sync(), {})
         self.assertEqual(self.view()["shipped"], 6)

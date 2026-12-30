@@ -224,7 +224,7 @@ class Activation(Base):
         self.post(self.a, "credentials", 429, currentPassword="wrong!", login="ДРУГОЙ")
         self.post(client(), "login", 429, login="CHIEF", password=self.secret)
 
-    @patch("server.shop_names.http.client.HTTPSConnection")
+    @patch("http.client.HTTPSConnection")
     def test_scoped_name_sync(self, https):
         sid = "12345678-0000-0000-0000-000000000001"
         user = self.post(

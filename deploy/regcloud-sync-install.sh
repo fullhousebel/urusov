@@ -39,7 +39,7 @@ test ! -L "$new"
 changes=$(git -C "$new" status --porcelain --ignored)
 test -z "$changes"
 # A release must have a compatible schema, environment, and dependency set.
-for p in server/schema.sql server/requirements.txt server/urusov.service; do
+for p in server/schema.sql server/requirements.txt server/requirements-probe.txt server/urusov.service; do
  cmp -s "$old/$p" "$new/$p" || { echo "Manual migration required: $p" >&2; exit 1; }
 done
 # Changes to backup code/units require a reviewed, separately installed copy.
@@ -47,6 +47,7 @@ done
 for p in .github/workflows/release-checks.yml ci/{Dockerfile,check_release.py} \
          deploy/{verify_release.py,regcloud-test.sh,regcloud-preupdate.sh,regcloud-sync-install.sh} \
          server/{__init__.py,core.py,accounts.py,shop_names.py,market_access.py,schema.sql} \
+         server/{contracts.py,market_contracts.py,market_reader.py,requirements-probe.txt} tests/requirements.txt \
          server/{backup.py,archive.py,s3store.py,requirements-backup.txt} \
          server/urusov-{backup.service,backup-trial.service,backup-alert@.service,snapshot.service,backup.timer}; do
  cmp -s "/opt/urusov/backup-current/$p" "$new/$p" || { echo "Manual backup/CI review required: $p" >&2; exit 1; }

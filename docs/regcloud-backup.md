@@ -1,5 +1,7 @@
 # Резервирование УРУСОВ в приватное S3 · инструкция Пуфику
 
+[Условия установки зависимостей](checks.md#зависимости-и-изоляция-чтения-площадок) применяются и при восстановлении. Нужны чистые окружения CPython 3.12 на Linux x86_64 с glibc от 2.34. Для уже работающей установки подготовить новые каталоги отдельно и сохранить старые для отката.
+
 Для [объединённого выпуска](integration-candidate-26.md) использовать тот же проверенный полный SHA из `feature/fbs-reconciliation` в отдельном каталоге резервирования. Обновление резервирования выполняется вручную из проверенного коммита. Установка по этой инструкции не переключает сайт, не меняет прокси и не создаёт пользователей в рабочей базе. Все действия на сервере и с ключами выполняет только установщик по разрешению Таулана.
 
 [Независимый контроль резервов и доставки](backup-watch.md) устанавливается отдельно. Новые поля квитанции и команда контрольного восстановления требуют проверенной версии копировщика. Ветка приложения сама не обновит закреплённый копировщик.
@@ -50,9 +52,11 @@ cd "$DIR"
 git checkout --detach "$REV"
 test "$(git rev-parse HEAD)" = "$REV"
 python3 -m venv /opt/urusov/backup-venv
-/opt/urusov/backup-venv/bin/python -m pip install -r server/requirements-backup.txt
+/opt/urusov/backup-venv/bin/python -m pip install --only-binary=:all: --require-hashes -r server/requirements-backup.txt
+/opt/urusov/backup-venv/bin/python -m pip check
 test -x /opt/urusov/check-venv/bin/python || python3 -m venv /opt/urusov/check-venv
-/opt/urusov/check-venv/bin/python -m pip install -r tests/requirements.txt
+/opt/urusov/check-venv/bin/python -m pip install --only-binary=:all: --require-hashes -r tests/requirements.txt
+/opt/urusov/check-venv/bin/python -m pip check
 install -d -m 0700 /etc/urusov
 ```
 
@@ -99,7 +103,8 @@ set -euo pipefail
 umask 077
 python3 -m venv "$HOME/restore/venv"
 PY="$HOME/restore/venv/bin/python"
-"$PY" -m pip install -r server/requirements-backup.txt
+"$PY" -m pip install --only-binary=:all: --require-hashes -r server/requirements-backup.txt
+"$PY" -m pip check
 set -a
 . "$HOME/restore/target.env"
 set +a

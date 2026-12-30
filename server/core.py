@@ -6,41 +6,33 @@ import secrets
 import sqlite3
 import time
 from contextlib import closing, contextmanager
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Annotated
-from zoneinfo import ZoneInfo
 
 from pydantic import ConfigDict, Field, StringConstraints, validate_call
 
-MSK = ZoneInfo("Europe/Moscow")
-Id = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{24}$")]
+from .contracts import MARKETS as MARKETS
+from .contracts import MSK as MSK
+from .contracts import Count as Count
+from .contracts import Id as Id
+from .contracts import (
+    Problem,
+    require,
+)
+from .contracts import Qty as Qty
+from .contracts import check as check
+from .contracts import when as when
+
 Text = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
 ]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=1500)]
-Qty = Annotated[int, Field(ge=1, le=999999)]
-Count = Annotated[int, Field(ge=0, le=999999)]
 Money = Annotated[int, Field(ge=0, le=999999999)]
 Day = Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$")]
-MARKETS = ("Ozon", "Wildberries")
 TRADERS = ("seller", "owner")
 FACTORY = ("approve", "dispatch")
 ACTIONS = {}
-
-
-class Problem(Exception):
-    def __init__(self, msg="Действие недоступно", status=403):
-        self.msg, self.status = msg, status
-
-
-def require(test, msg="Действие недоступно", status=403):
-    if not test:
-        raise Problem(msg, status)
-
-
-def check(test, msg="Проверь данные"):
-    require(test, msg, 422)
 
 
 def conflict(test, msg="Состояние изменилось. Обнови данные"):
@@ -52,10 +44,6 @@ def day(value):
         return date.fromisoformat(value)
     except ValueError:
         raise Problem("Проверь дату", 422)
-
-
-def when(ts):
-    return datetime.fromtimestamp(ts, MSK)
 
 
 def uid():

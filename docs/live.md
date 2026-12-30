@@ -1,5 +1,7 @@
 # УРУСОВ · передача Пуфику
 
+[Условия установки зависимостей](checks.md#зависимости-и-изоляция-чтения-площадок) применяются и при восстановлении. Нужны чистые окружения CPython 3.12 на Linux x86_64 с glibc от 2.34. Для уже работающей установки подготовить новые каталоги отдельно и сохранить старые для отката.
+
 [Ветка `feature/fbs-reconciliation`](integration-candidate-26.md) на основе `ebd68b7`. Для уже работающего сервера см. [обязательный порядок миграции и документов](app-documents.md). Это отдельный выпуск для проверки и установки. Домен, сеть, публикацию, шапку и визуальную доводку ведёт Пуфик. Ветка ничего не разворачивает. Скрипты старого статического демо к этому выпуску неприменимы.
 
 ## Границы
@@ -18,7 +20,8 @@
 
 ```sh
 python3 -m venv /tmp/urusov-check-venv
-/tmp/urusov-check-venv/bin/python -m pip install -r tests/requirements.txt
+/tmp/urusov-check-venv/bin/python -m pip install --only-binary=:all: --require-hashes -r tests/requirements.txt
+/tmp/urusov-check-venv/bin/python -m pip check
 /tmp/urusov-check-venv/bin/python -m unittest -v
 /tmp/urusov-check-venv/bin/python -m tests.release_migration -v
 CHROMIUM=/usr/bin/chromium /tmp/urusov-check-venv/bin/python -m tests.browser
@@ -35,7 +38,8 @@ CHROMIUM=/usr/bin/chromium /tmp/urusov-check-venv/bin/python -m tests.browser_au
 
 ```sh
 python3 -m venv /opt/urusov/venv
-/opt/urusov/venv/bin/python -m pip install -r server/requirements.txt
+/opt/urusov/venv/bin/python -m pip install --only-binary=:all: --require-hashes -r server/requirements.txt
+/opt/urusov/venv/bin/python -m pip check
 ```
 
 3. Создать `/etc/urusov/web.env` с правами 0600. Задать `URUSOV_DB=/var/lib/urusov/warehouse.sqlite3`, `URUSOV_ORIGIN` равным точному внешнему HTTPS-адресу без пути и завершающего слеша. HTTP разрешён только на localhost или 127.0.0.1 с явным портом для изолированных тестов.

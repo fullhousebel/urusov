@@ -6,6 +6,7 @@ import unicodedata
 from typing import Literal
 
 from . import shop_names
+from .contracts import Market
 from .core import (
     FACTORY,
     MARKETS,
@@ -24,7 +25,6 @@ from .core import (
 )
 
 Role = Literal["owner", "seller", "approve", "dispatch"]
-Market = Literal["Ozon", "Wildberries"]
 Flag = Literal["distribute", "demand", "cost"]
 TTL = 12 * 3600
 TEMP = 48 * 3600

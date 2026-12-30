@@ -5,17 +5,19 @@ import os
 import sys
 from collections import Counter
 from pathlib import Path
+from typing import ClassVar
 
 from pydantic import Field, SecretStr
 
 from . import market_facts as facts
-from .acceptance import validate_units
-from .core import check, when
-from .market_access import OZON_FBS, ROLES
-from .market_sync import INVALID, Reader, Strict, unique_pairs, verify_reader
+from .contracts import check, when
+from .market_access import OZON_FBS, ROLES, stamp, unique_pairs
+from .market_contracts import INVALID, WINDOW, Strict, validate_units
+from .market_reader import Reader, verify_reader
 
 
 class Probe(Strict):
+    mode: ClassVar[str] = "fbs"
     seller: str
     token: SecretStr
     warehouse: int = Field(gt=0)
@@ -25,7 +27,7 @@ class Probe(Strict):
 
 def inspect(config):
     api = Reader(config)
-    check(0 < api.end - facts.stamp(config.import_from) <= 28 * 86400)
+    check(0 < api.end - stamp(config.import_from) <= WINDOW)
     verify_reader(api, allowed=OZON_FBS | {ROLES})
     postings = facts.ozon_postings(api)
     # This is a bounded compatibility check, not a bulk historical export.

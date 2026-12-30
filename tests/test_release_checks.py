@@ -73,7 +73,15 @@ class ReleaseChecks(unittest.TestCase):
             Path(__file__).parents[1] / "deploy/regcloud-sync-install.sh"
         ).read_text()
         start = script.index("runuser -u urusov-check -- /usr/bin/python3 -I")
-        self.assertIn("market_access.py", script[:start])
+        for path in (
+            "market_access.py",
+            "contracts.py",
+            "market_contracts.py",
+            "market_reader.py",
+            "requirements-probe.txt",
+            "tests/requirements.txt",
+        ):
+            self.assertIn(path, script[:start])
         stop = script.index("systemctl stop urusov.service")
         self.assertLess(start, stop)
         self.assertIn('urusov-verify-release "$target"', script[start:stop])

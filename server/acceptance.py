@@ -1,23 +1,13 @@
 """Transactional posting of verified marketplace facts. Never a web action."""
 
 from collections import Counter
-from dataclasses import dataclass
 
 from .core import Problem, check, conflict, dump, require, transaction
 from .finance import invoice
+from .market_contracts import Fact as Fact
+from .market_contracts import validate_units
 from .market_coverage import assigned, source_problem
 from .stock import balance, item, verify_changes, verify_lots
-
-
-@dataclass(frozen=True)
-class Fact:
-    reference: str
-    accepted: int | None = None
-    quantities: tuple[tuple[str, int], ...] = ()
-    boxes: tuple[str, ...] = ()
-    cancelled: bool = False
-    destination: str = ""
-    declared: tuple[tuple[str, int], ...] = ()
 
 
 def _partition(job, quantities, products):
@@ -419,19 +409,6 @@ def _settle_fbs(w, account, r):
                 raise
             issues.append("tariff")
     r["issues"] = issues
-
-
-def validate_units(fact):
-    check(
-        fact.reference
-        and not fact.boxes
-        and fact.quantities
-        and all(
-            isinstance(s, str) and s and type(q) is int and 0 < q <= 999999
-            for s, q in fact.quantities
-        )
-        and len({s for s, _ in fact.quantities}) == len(fact.quantities)
-    )
 
 
 def _accepted_fbs(w, account, fact, job, previous, cancelled):

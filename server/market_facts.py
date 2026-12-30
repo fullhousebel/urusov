@@ -4,19 +4,9 @@ import re
 from collections import Counter
 from datetime import datetime, timezone
 
-from .acceptance import Fact
-from .core import check, require
+from .contracts import check, require
 from .market_access import stamp
-
-
-def number(value):
-    check(type(value) is int and 0 <= value <= 2**63 - 1)
-    return value
-
-
-def positive(value):
-    check(number(value) > 0)
-    return value
+from .market_contracts import Fact, number, positive
 
 
 def numeric_ref(ref):

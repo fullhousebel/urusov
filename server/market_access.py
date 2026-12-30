@@ -6,7 +6,7 @@ import re
 import time
 from datetime import datetime
 
-from .core import check, require
+from .contracts import MARKETS, check, require
 
 ROLES = "/v1/roles"
 PROFILE = "/v1/seller/info"
@@ -21,6 +21,17 @@ OZON_FBO = frozenset(
     }
 )
 OZON_READ = OZON_FBS | OZON_FBO | {ROLES}
+
+
+def seller_id(market, value):
+    check(market in MARKETS and isinstance(value, str))
+    pattern = (
+        r"[1-9][0-9]{0,19}"
+        if market == "Ozon"
+        else r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}"
+    )
+    check(re.fullmatch(pattern, value), "Проверь ID продавца " + market)
+    return value.lower()
 
 
 def stamp(value):

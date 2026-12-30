@@ -12,6 +12,7 @@ from server.acceptance import Fact, record_fact
 from server.core import Work, conflict, transaction
 from server.shop_names import bind
 from server.stock import item, verify_lots
+from tests.market_sample import ozon_item
 
 
 def wb_token(sid, mask=1 << 30, **changes):
@@ -129,19 +130,6 @@ def accept_job(key, now=None):
         (key,) if job["mode"] == "fbo" else (),
     )
     return record_fact(setup(job), key, job["mode"], job["ref"], fact)
-
-
-def ozon_item(ref, qty, actual):
-    return dict(
-        result=dict(
-            posting_number=ref,
-            status="delivering",
-            integration_type_flow="ozon",
-            delivery_method=dict(warehouse_id=777),
-            products=[dict(sku=1, quantity=qty)],
-            fact_delivery_date=datetime.fromtimestamp(actual, timezone.utc).isoformat(),
-        )
-    )
 
 
 def mock_browser_sync(*, empty=False):

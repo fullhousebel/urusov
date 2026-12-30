@@ -6,10 +6,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .accounts import Market
+from .contracts import Market
 from .core import Id, Work, conflict, require, transaction
-from .market_access import unique_pairs
-from .shop_names import seller_id
+from .market_access import seller_id, unique_pairs
 
 # A pair can enter this reviewed list only after independent evidence and approval.
 VERIFIED_CHANNELS = frozenset()

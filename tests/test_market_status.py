@@ -156,7 +156,7 @@ class Status(MarketCase):
         self.account.mode = "fbs"
         with (
             patch.object(channels, "VERIFIED_CHANNELS", frozenset({(O, "fbs")})),
-            patch.object(worker, "_read") as network,
+            patch("server.market_reader.read_profile") as network,
         ):
             with self.assertRaises(Problem):
                 self.change("fbs", True, 2)

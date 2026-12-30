@@ -1,17 +1,13 @@
 """One scheduled pass for a single verified shop. No HTTP entry point."""
 
-import http.client
 import json
 import os
-import re
 import sys
-import time
 from collections import Counter
 from pathlib import Path
 from typing import Literal
-from urllib.parse import urlencode
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, SecretStr
+from pydantic import Field, PrivateAttr, SecretStr
 
 from . import market_channels
 from . import market_facts as facts
@@ -22,23 +18,12 @@ from .acceptance import (
     retry_fbs,
     review,
 )
-from .accounts import Market
-from .core import Id, Problem, Text, check, require, transaction
-from .market_access import (
-    OZON_FBO,
-    OZON_FBS,
-    OZON_READ,
-    ROLES,
-    ozon_methods,
-    unique_pairs,
-    wb_restrict,
-)
-from .market_coverage import WINDOW, Coverage, assigned
-from .shop_names import _read, seller_id
-
-
-class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+from .contracts import Market
+from .core import Id, Text, check, require, transaction
+from .market_access import unique_pairs
+from .market_contracts import INVALID, WINDOW, Manifest, Strict
+from .market_coverage import Coverage, assigned
+from .market_reader import TRANSPORT, Reader, Unavailable, verify_reader
 
 
 class Product(Strict):
@@ -61,12 +46,6 @@ class FbsCorrection(Strict):
         return facts.stamp(self.effective_from)
 
 
-class Manifest(Strict):
-    job: Id | None = None
-    destination: int = Field(gt=0)
-    packages: list[int] = Field(min_length=1)
-
-
 class Account(Strict):
     mode: Literal["fbs", "fbo"] | None = None
     _runs: dict = PrivateAttr(default_factory=dict)
@@ -80,134 +59,6 @@ class Account(Strict):
     fbw: dict[str, Manifest] = {}
     box: Text | None = None
     import_from: str | None = None
-
-
-class Unavailable(Exception):
-    pass
-
-
-class Reader:
-    def __init__(self, account):
-        self.account = account
-        self.methods = {ROLES} if account.market == "Ozon" else set()
-        self.orders = None
-        self.end = int(time.time())
-        self.start = self.end - WINDOW
-        if account.import_from:
-            self.start = max(self.start, facts.stamp(account.import_from))
-            check(self.start <= self.end)
-        self.next_call = 0
-
-    def _request(self, host, path, body=None):
-        require("SSLKEYLOGFILE" not in os.environ)
-        token = self.account.token.get_secret_value()
-        headers = {"Content-Type": "application/json"}
-        if self.account.market == "Ozon":
-            require(
-                host == "api-seller.ozon.ru"
-                and path in self.methods
-                and path in OZON_READ
-                and body is not None
-            )
-            headers.update({"Client-Id": self.account.seller, "Api-Key": token})
-        else:
-            route = path.partition("?")[0]
-            if host == "marketplace-api.wildberries.ru":
-                require(
-                    "orders" in self.methods
-                    and (
-                        (body is None and route == "/api/v3/orders")
-                        or (body is not None and path == "/api/v3/orders/status")
-                    )
-                )
-            else:
-                require(
-                    "supplies" in self.methods
-                    and host == "supplies-api.wildberries.ru"
-                    and body is None
-                    and re.fullmatch(
-                        r"/api/v1/supplies/[1-9][0-9]{0,18}(/goods|/package)?", route
-                    )
-                )
-            headers["Authorization"] = token
-        time.sleep(max(0, self.next_call - time.monotonic()))
-        self.next_call = time.monotonic() + (
-            2.1 if host.startswith("supplies-") else 1.1
-        )
-        conn = http.client.HTTPSConnection(host, timeout=15)
-        try:
-            conn.request(
-                "GET" if body is None else "POST",
-                path,
-                body=None if body is None else json.dumps(body).encode(),
-                headers=headers,
-            )
-            response = conn.getresponse()
-            if response.status in (400, 404, 422):
-                check(False)
-            if response.status != 200:
-                raise Unavailable(
-                    "rate_limit"
-                    if response.status == 429
-                    else "server_error"
-                    if 500 <= response.status < 600
-                    else "transport"
-                )
-            raw = response.read(4_194_305)
-            check(len(raw) <= 4_194_304)
-            return json.loads(raw, object_pairs_hook=unique_pairs)
-        finally:
-            conn.close()
-
-    def ozon(self, path, **body):
-        require(
-            self.account.market == "Ozon" and path in self.methods and path in OZON_READ
-        )
-        return self._request("api-seller.ozon.ru", path, body)
-
-    def wb(self, route, sid=None, **params):
-        require(self.account.market == "Wildberries")
-        if route == "status":
-            return self._request(
-                "marketplace-api.wildberries.ru", "/api/v3/orders/status", params
-            )
-        if route == "orders":
-            return self._request(
-                "marketplace-api.wildberries.ru", "/api/v3/orders?" + urlencode(params)
-            )
-        suffix = {"goods": "/goods", "package": "/package", "supply": ""}[route]
-        path = "/api/v1/supplies/" + str(facts.positive(sid)) + suffix
-        if params:
-            path += "?" + urlencode(params)
-        return self._request("supplies-api.wildberries.ru", path)
-
-
-def verify_reader(api, *, allowed=OZON_READ):
-    account = api.account
-    api.methods = {ROLES} if account.market == "Ozon" else set()
-    token = account.token.get_secret_value()
-    check(token.isascii() and token.isprintable() and token.strip())
-    require(seller_id(account.market, account.seller) == account.seller)
-    if account.market == "Ozon":
-        mode = getattr(account, "mode", None)
-        required = OZON_FBO if mode == "fbo" else OZON_FBS
-        if mode:
-            allowed = allowed & (required | {ROLES})
-        api.methods = ozon_methods(api.ozon(ROLES), required, allowed)
-    else:
-        supplies = account.mode != "fbs" and bool(account.fbw)
-        orders = account.mode != "fbo"
-        require(orders or supplies)
-        wb_restrict(token, account.seller, orders=orders, supplies=supplies)
-        profile = _read(account.market, account.seller, token)
-        require(
-            isinstance(profile, dict)
-            and isinstance(profile.get("sid"), str)
-            and profile["sid"].lower() == account.seller
-        )
-        api.methods = ({"orders"} if orders else set()) | (
-            {"supplies"} if supplies else set()
-        )
 
 
 def verify_account(api):
@@ -224,20 +75,6 @@ def verify_account(api):
     for ref, manifest in account.fbw.items() if account.mode != "fbs" else ():
         facts.numeric_ref(ref)
         check(len(set(manifest.packages)) == len(manifest.packages))
-
-
-INVALID = (
-    Problem,
-    ValueError,
-    TypeError,
-    KeyError,
-    OverflowError,
-    AttributeError,
-    RecursionError,
-)
-
-
-TRANSPORT = (Unavailable, OSError, http.client.HTTPException)
 
 
 def transport_reason(error):

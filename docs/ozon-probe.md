@@ -4,14 +4,25 @@
 
 ## Изоляция
 
-1. На отдельной проверочной машине с systemd взять проверенный SHA в `/opt/urusov-probe/code`. Каталог с кодом и виртуальное окружение должны быть доступны службе для чтения и закрыты для изменения. Не копировать данные, параметры сайта и учётные записи действующих служб.
-2. Создать окружение и проверить модуль без доступа к кабинету.
+1. На отдельной проверочной машине с systemd подготовить чистую копию проверенного SHA. Нужны CPython 3.12, venv, системные сертификаты и tzdata под Linux x86_64 с glibc от 2.34. В каталоге службы оставить только модули пробы. Не копировать БД, настройки сайта и учётные записи служб. Код и окружение принадлежат администратору и доступны службе только для чтения.
+2. Запустить из корня проверенного выпуска в Bash для новой установки. При существующем каталоге остановиться. Синтетические проверки проходят в отдельном временном каталоге без рабочих ключей.
 
-```sh
-cd /opt/urusov-probe/code
-python3 -m venv /opt/urusov-probe/venv
-/opt/urusov-probe/venv/bin/python -m pip install -r server/requirements.txt
-/opt/urusov-probe/venv/bin/python -B -m unittest -v tests.test_ozon_probe
+```bash
+set -euo pipefail
+base=/opt/urusov-probe
+test ! -e "$base" && test ! -L "$base" || exit 1
+install -d -m 0755 "$base/code/server"
+install -m 0644 server/{__init__,contracts,market_access,market_contracts,market_facts,market_reader,ozon_probe}.py "$base/code/server/"
+python3.12 -m venv "$base/venv"
+py="$base/venv/bin/python"
+"$py" -m pip install --only-binary=:all: --require-hashes -r server/requirements-probe.txt
+"$py" -m pip check
+tmp=$(mktemp -d)
+install -d "$tmp/tests"
+install -m 0644 tests/{__init__,market_sample,test_ozon_probe}.py "$tmp/tests/"
+cp -R "$base/code/server" "$tmp/"
+(cd "$tmp" && env -i HOME="$tmp" TMPDIR="$tmp" "$py" -B -m unittest -v tests.test_ozon_probe)
+(cd "$base/code" && "$py" -B -c 'import sys, server.ozon_probe; assert not {"sqlite3", "_sqlite3"}.intersection(sys.modules)')
 ```
 
 3. Использовать отдельный ключ на чтение. Нужны три запроса к `api-seller.ozon.ru` — полномочия `/v1/roles`, список `/v4/posting/fbs/list` и детали `/v3/posting/fbs/get`. Ozon использует HTTP POST для этих запросов чтения. Любые права за пределами этих трёх вызовов, включая чтение профиля и ФБО, блокируют проверку. Если минимальная роль отсутствует, остановиться. Не расширять права.
@@ -20,7 +31,7 @@ python3 -m venv /opt/urusov-probe/venv
 
 ## Запуск после допуска
 
-[Разовая служба](../server/urusov-ozon-probe.service) запускает только `server.ozon_probe`. Отдельный пользователь, без окружения сайта и доступа к его каталогам. Модуль отказывается запускаться при заданном `URUSOV_DB`. Нет импорта в склад, отправки изменений на площадку и таймера. На проверочной машине администратор выполняет из каталога с кодом
+[Разовая служба](../server/urusov-ozon-probe.service) запускает только `server.ozon_probe`. Отдельный пользователь, без окружения сайта и доступа к его каталогам. Модуль отказывается запускаться при заданном `URUSOV_DB`. Нет импорта в склад, отправки изменений на площадку и таймера. На проверочной машине администратор выполняет из корня проверенного выпуска
 
 ```sh
 systemd-analyze verify server/urusov-ozon-probe.service

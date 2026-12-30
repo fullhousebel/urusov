@@ -34,7 +34,7 @@ class Credentials(unittest.TestCase):
     def setUp(self):
         self.https = self.enterContext(patch("http.client.HTTPSConnection"))
         self.profile = self.enterContext(
-            patch.object(worker, "_read", return_value={"sid": SID})
+            patch("server.market_reader.read_profile", return_value={"sid": SID})
         )
 
     def test_sid_alone_or_unverified_scope_never_suffices(self):

@@ -19,7 +19,7 @@ from tests.test_market_sync import BEFORE, WB, MarketCase, O
 class Lots(MarketCase):
     def lot(self, sku="new", qty=100, owner=None, **fields):
         with (
-            patch.object(worker.time, "time", return_value=BEFORE - 50),
+            patch("time.time", return_value=BEFORE - 50),
             patch.object(self, "a", owner or self.a),
         ):
             return self.receive(qty, item=dict(ITEM, sku=sku, **fields))
@@ -81,7 +81,7 @@ class Lots(MarketCase):
         self.release()
         self.routes["/v4/posting/fbs/list"]["postings"] = []
         with (
-            patch.object(worker.time, "time", return_value=BEFORE + 40 * 86400),
+            patch("time.time", return_value=BEFORE + 40 * 86400),
             ThreadPoolExecutor(2) as pool,
         ):
             result = list(
@@ -295,7 +295,7 @@ class Lots(MarketCase):
         owner = self.member(role="owner")
         source = self.lot(owner=owner)
         self.allocate(self.p, 100, market=WB)
-        with patch.object(worker.time, "time", return_value=BEFORE - 15):
+        with patch("time.time", return_value=BEFORE - 15):
             key = self.call(
                 "offer", owner, position=source, recipient=self.a, market=O, qty=10
             )

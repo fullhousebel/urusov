@@ -45,7 +45,7 @@ class Sources(MarketCase):
         self.fbs["result"]["fact_delivery_date"] = "2026-01-01T00:00:00+03:00"
         self.routes[LIST]["postings"] = []
         init()
-        with patch.object(worker.time, "time", return_value=NOW + 40 * DAY):
+        with patch("time.time", return_value=NOW + 40 * DAY):
             self.assertEqual(self.sync(), {"review": 1})
             self.assertEqual(self.progress()["through"], NOW)
             self.fbs["result"]["fact_delivery_date"] = "2025-12-31T20:59:59Z"
@@ -89,7 +89,7 @@ class Sources(MarketCase):
 
         self.fbs["result"]["fact_delivery_date"] = "2026-01-06T00:10:00+03:00"
         with (
-            patch.object(worker.time, "time", return_value=NOW + 85 * DAY),
+            patch("time.time", return_value=NOW + 85 * DAY),
             patch.object(worker.Reader, "ozon", read),
         ):
             self.assertEqual(self.sync(), {"backlog": 1, "accepted": 1})
@@ -123,8 +123,8 @@ class Sources(MarketCase):
         self.discovery()
         for code, reason in [(429, "rate_limit"), (503, "server_error")]:
             with (
-                patch.object(worker.http.client, "HTTPSConnection") as connector,
-                patch.object(worker.time, "sleep"),
+                patch("http.client.HTTPSConnection") as connector,
+                patch("time.sleep"),
             ):
                 conn = connector.return_value
                 response = conn.getresponse.return_value

@@ -2,9 +2,8 @@
 
 from .core import Work, conflict, require, transaction
 from .market_channels import scope_for, source
+from .market_contracts import DAY, WINDOW
 
-DAY = 86400
-WINDOW = 28 * DAY
 RECHECK = 25
 
 
