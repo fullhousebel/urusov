@@ -92,6 +92,15 @@ def build_id():
 BUILD = build_id()
 
 
+def mirror_build(generation):
+    return hashlib.sha256((BUILD + generation).encode()).hexdigest()
+
+
+def entry_metadata(mirror):
+    generation, captured = mirror.info()
+    return mirror_build(generation), f' data-mirror="{captured}"'.encode()
+
+
 async def files(request):
     path = request.path_params["path"]
     if path in ("", "maket/operations"):
@@ -101,8 +110,15 @@ async def files(request):
     if path not in ASSETS or not (ROOT / path).is_file():
         return Response(status_code=404)
     if path.endswith("/index.html"):
+        mirror = request.app.state.mirror
+        build, marker = (
+            await run_in_threadpool(entry_metadata, mirror) if mirror else (BUILD, b"")
+        )
         return Response(
-            (ROOT / path).read_bytes().replace(b"__BUILD__", BUILD.encode()),
+            (ROOT / path)
+            .read_bytes()
+            .replace(b"__BUILD__", build.encode())
+            .replace(b" data-operations>", marker + b" data-operations>"),
             media_type="text/html",
         )
     if path.endswith(".webmanifest"):
@@ -161,7 +177,13 @@ def command(w, op, args, nonce):
 
 
 def process(request, op, raw, secure):
-    cookie = "__Host-urusov" if secure else "local_urusov"
+    mirror = request.app.state.mirror
+    cookie = (
+        "__Host-urusov-mirror"
+        if mirror
+        else ("__Host-urusov" if secure else "local_urusov")
+    )
+    ttl = auth.TTL
     token = request.cookies.get(cookie, "")
     write = request.method == "POST"
     photo = op.startswith("photo/")
@@ -169,11 +191,16 @@ def process(request, op, raw, secure):
     nonce = request.headers.get("idempotency-key", "")
 
     def signed(key):
+        if key and mirror:
+            db.execute(
+                "UPDATE sessions SET expires=? WHERE digest=?",
+                (now + ttl, auth.digest(key)),
+            )
         response = JSONResponse({"ok": True})
         response.set_cookie(
             cookie,
             key,
-            max_age=auth.TTL if key else 0,
+            max_age=ttl if key else 0,
             secure=secure,
             httponly=True,
             samesite="strict",
@@ -181,22 +208,50 @@ def process(request, op, raw, secure):
         )
         return response
 
-    with transaction(write) as db:
+    with mirror.transaction(write) if mirror else transaction(write) as db:
         now = int(time.time())
+        if mirror:
+            info = mirror.metadata(db)
+            current_build = request.headers.get("x-urusov-build") == mirror_build(
+                info["generation"]
+            )
+            if write:
+                conflict(current_build, "Снимок обновлён. Перезагрузи страницу")
+            ttl = mirror.session_ttl(info, now)
         if not write and op == "documents":
             return JSONResponse(documents.current(db, text=True))
         if write and op == "login":
-            key = auth.authenticate(
-                db, args, request.client.host if request.client else "local", now
+            key = (
+                mirror.login(db, args, now)
+                if mirror
+                else auth.authenticate(
+                    db, args, request.client.host if request.client else "local", now
+                )
             )
             if not key:
                 return JSONResponse(
-                    {"error": "Проверь логин, пароль и срок действия временных данных"},
+                    {
+                        "error": "Проверь одноразовый код и его срок"
+                        if mirror
+                        else "Проверь логин, пароль и срок действия временных данных"
+                    },
                     401,
                 )
             db.execute("DELETE FROM sessions WHERE digest=?", (auth.digest(token),))
             return signed(key)
         w = auth.current(db, token, now)
+        if mirror:
+            require(
+                w.lead and w.me == info["lead"] and not auth.setup_needed(w),
+                "Войди в зеркало",
+                401,
+            )
+            if op == "state":
+                conflict(current_build, "Снимок обновлён. Перезагрузи страницу")
+            require(
+                op not in ("invite", "reset", "access", "setup"),
+                "Управление доступом в зеркале закрыто",
+            )
         if write and op == "logout":
             db.execute("DELETE FROM sessions WHERE digest=?", (auth.digest(token),))
             audit(db, w.me, now, "logout")
@@ -335,12 +390,16 @@ def process(request, op, raw, secure):
 
 async def api(request):
     op = request.path_params["op"]
-    origin = os.environ["URUSOV_ORIGIN"]
+    mirror = request.app.state.mirror
+    origin = mirror.origin if mirror else os.environ["URUSOV_ORIGIN"]
     secure = origin.startswith("https://")
     require(secure or origin.startswith(("http://127.0.0.1:", "http://localhost:")))
     require(request.headers.get("host") == urlsplit(origin).netloc)
     if request.method == "GET" and op == "build":
-        return JSONResponse(dict(build=BUILD))
+        build, _ = (
+            await run_in_threadpool(entry_metadata, mirror) if mirror else (BUILD, b"")
+        )
+        return JSONResponse(dict(build=build))
     raw = bytearray()
     if request.method == "POST":
         require(
@@ -348,7 +407,7 @@ async def api(request):
             and request.headers.get("x-urusov") == "1",
             "Обнови страницу",
         )
-        if op != "logout":
+        if not mirror and op != "logout":
             conflict(
                 request.headers.get("x-urusov-build", BUILD) == BUILD,
                 "Доступно обновление. Перезагрузи страницу",
@@ -379,15 +438,6 @@ async def busy(request, e):
     )
 
 
-app = Starlette(
-    routes=[
-        Route("/api/{op:path}", api, methods=["GET", "POST"]),
-        Route("/{path:path}", files),
-    ],
-    exception_handlers={Problem: problem, sqlite3.OperationalError: busy},
-)
-
-
 class Headers:
     def __init__(self, app):
         self.app = app
@@ -411,4 +461,17 @@ class Headers:
         await self.app(scope, receive, secure_send)
 
 
-app.add_middleware(Headers)
+def make_app(mirror=None):
+    app = Starlette(
+        routes=[
+            Route("/api/{op:path}", api, methods=["GET", "POST"]),
+            Route("/{path:path}", files),
+        ],
+        exception_handlers={Problem: problem, sqlite3.OperationalError: busy},
+    )
+    app.state.mirror = mirror
+    app.add_middleware(Headers)
+    return app
+
+
+app = make_app()

@@ -303,3 +303,12 @@ dialog[aria-labelledby='legal-title'] .sheet-body > .stack > .link {
     }
   }
 }
+
+.mirror-note {
+  padding: 5px 8px;
+  background: #ffe2aa;
+  color: #382407;
+  font-size: 12px;
+  line-height: 1.25;
+  text-align: center;
+}

@@ -9,6 +9,7 @@ from server import accounts, core, documents
 from server.acceptance import Fact, import_fbs, retry_fbs
 from server.market_coverage import WINDOW, Coverage
 from tests.browser import main
+from tests.browser_mirror import check_mirror
 from tests.legal_fixture import choice
 from tests.navigation import choose_market
 from tests.sync_fixture import pending_fbs, setup
@@ -490,6 +491,8 @@ def audit(origin, _first):
         enter("dispatch", "Приём с фабрики")
         assert not page.get_by_text("HIST-", exact=False).count()
         assert not errors, errors
+        page.close()
+        check_mirror(browser, SIZES)
         print("Roles OK", flush=True)
         browser.close()
 

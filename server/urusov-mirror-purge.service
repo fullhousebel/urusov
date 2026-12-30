@@ -1,0 +1,19 @@
+[Unit]
+Description=Remove expired URUSOV mirror database
+
+[Service]
+Type=oneshot
+User=urusov-mirror
+WorkingDirectory=/opt/urusov-mirror/current
+EnvironmentFile=/etc/urusov-mirror/origin.env
+ExecStart=/opt/urusov-mirror/venv/bin/python -B -m server.mirror purge
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=~connect
+NoNewPrivileges=yes
+ReadWritePaths=/run/urusov-mirror
+InaccessiblePaths=-/var/lib/urusov -/opt/urusov -/etc/urusov -/mnt -/etc/urusov-mirror/transfer -/etc/urusov-mirror/approved.json

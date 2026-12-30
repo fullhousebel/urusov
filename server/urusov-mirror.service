@@ -1,0 +1,25 @@
+[Unit]
+Description=URUSOV isolated mirror on dedicated host
+Requires=urusov-mirror.socket
+After=urusov-mirror.socket
+
+[Service]
+User=urusov-mirror
+Group=urusov-mirror
+WorkingDirectory=/opt/urusov-mirror/current
+EnvironmentFile=/etc/urusov-mirror/origin.env
+ExecStart=/opt/urusov-mirror/venv/bin/python -B -m uvicorn server.mirror:application --factory --fd 3 --no-access-log --no-proxy-headers
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallFilter=~connect
+CapabilityBoundingSet=
+RestrictNamespaces=yes
+LimitCORE=0
+ReadWritePaths=/run/urusov-mirror
+InaccessiblePaths=-/var/lib/urusov -/opt/urusov -/etc/urusov -/mnt -/var/lib/urusov-s3 -/run/docker.sock -/etc/urusov-mirror/transfer -/etc/urusov-mirror/approved.json

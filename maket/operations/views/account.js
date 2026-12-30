@@ -19,7 +19,7 @@ function passwordField(key, label, newPassword = false) {
     button.setAttribute('aria-label', reveal ? 'Скрыть пароль' : 'Показать пароль');
   });
   return `<div class="live-field secret-field"><label for="${id}">${label}</label>
-    <div><input id="${id}" type="password" name="${key}" required autocomplete="${newPassword ? 'new-password' : 'current-password'}" ${newPassword ? 'minlength="6"' : ''} autocapitalize="none" spellcheck="false" autocorrect="off">
+    <div><input id="${id}" type="password" name="${key}" required autocomplete="${key === 'code' ? 'one-time-code' : newPassword ? 'new-password' : 'current-password'}" ${newPassword ? 'minlength="6"' : ''} autocapitalize="none" spellcheck="false" autocorrect="off">
     <button type="button" aria-label="Показать пароль" aria-pressed="false" aria-controls="${id}" data-act="${toggle}">${icon('Eye', 20)}</button></div></div>`;
 }
 function passwordPair() {
@@ -35,7 +35,7 @@ function editCredentials(login) {
       'Сохранить',
       'credentials',
       {},
-      passwordField('currentPassword', 'Текущий пароль') +
+      passwordField('currentPassword', document.documentElement.dataset.mirror ? 'Код входа или изменённый пароль зеркала' : 'Текущий пароль') +
         (login ? loginField('Новый логин · от 6 символов', true) : passwordPair()) +
         '<small>После сохранения остальные сеансы завершатся.</small>',
       (f) => f,
@@ -61,7 +61,19 @@ function publicOverview() {
     '<small>Платформа ведёт работу конкретного склада. Она не заменяет личный кабинет продавца на маркетплейсе.</small>'
   );
 }
+function mirrorNotice() {
+  const snapshot = document.documentElement.dataset.mirror;
+  return snapshot
+    ? '<div class="mirror-note" role="status"><strong>Закрытое зеркало · ' + dateTime(Number(snapshot)) +
+      ' мск</strong><br>Новый снимок заменит все изменения</div>'
+    : '';
+}
 function entry() {
+  if (!data && document.documentElement.dataset.mirror)
+    return '<main class="live">' + mirrorNotice() + title('Вход руководителя') +
+      card('<p>Введи одноразовый код зеркала. Срок действия — 5 минут. Не вводи пароль основного сайта.</p>' +
+        op('Войти', 'login', {}, passwordField('code', 'Одноразовый код'), (f) => f) +
+        documentLink()) + '</main>';
   if (!data)
     return (
       '<main class="entry-public front-main">' +
@@ -143,6 +155,7 @@ function shellHeader() {
     : safe(me().shops[market] || roles[me().role]);
   return (
     '<header class="work-head">' +
+    mirrorNotice() +
     top +
     '<div class="work-context">' +
     action('go:' + (factory() ? 'factory' : 'home'), 'Склад УРУСОВ', 'context-button') +

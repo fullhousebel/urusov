@@ -1,0 +1,12 @@
+[Unit]
+Description=URUSOV private proxy socket
+
+[Socket]
+ListenStream=/run/urusov-mirror-http.sock
+SocketUser=root
+SocketGroup=urusov-mirror-proxy
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
