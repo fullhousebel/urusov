@@ -1,11 +1,13 @@
 """GitHub and service-manager responses are simulated. No live deployment."""
 
+import json
 import subprocess
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock
 
+from ci.check_release import recovery_summary
 from deploy.verify_release import BRANCH, REPO, WORKFLOW, verify
 
 SHA = "a" * 40
@@ -99,3 +101,33 @@ git() { echo abc; }
         result = subprocess.run(["bash", "-c", code], capture_output=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn(b"reached-stop", result.stdout)
+
+
+class RecoveryReport(unittest.TestCase):
+    def test_isolated_results_and_limits(self):
+        row = dict(
+            restore_ms=1200,
+            snapshot_age_s=3,
+            lost_actions=0,
+            fallback_age_s=6,
+            fallback_gap=1,
+        )
+
+        def report(**changes):
+            return "RECOVERY " + json.dumps(dict(row, **changes))
+
+        self.assertIn("not set", recovery_summary([report()]))
+        self.assertIn("within", recovery_summary([report()], 1200, 6))
+        for lines in (
+            [],
+            [report(), report()],
+            [report(fallback_gap=0)],
+            [report(lost_actions=1)],
+            [report(restore_ms=True)],
+            [report(extra="private")],
+        ):
+            with self.assertRaises(SystemExit):
+                recovery_summary(lines)
+        for limits in [(1199, None), (None, 5), (None, -1)]:
+            with self.assertRaises(SystemExit):
+                recovery_summary([report()], *limits)

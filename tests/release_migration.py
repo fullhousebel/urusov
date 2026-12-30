@@ -129,7 +129,7 @@ def check_state(state, *, hidden=False):
     assert state["batches"][0]["photos"]
 
 
-def archived(revision, folder, path, passwords):
+def extract(revision, folder):
     folder.mkdir()
     with subprocess.Popen(
         ["git", "archive", revision, "server", "tests", "maket", "assets"],
@@ -139,6 +139,10 @@ def archived(revision, folder, path, passwords):
             files.extractall(folder, filter="data")
     if git.returncode:
         raise RuntimeError("Нужна история 6425312, e1886db и 0a83343")
+
+
+def archived(revision, folder, path, passwords):
+    extract(revision, folder)
     subprocess.run(
         [
             sys.executable,
@@ -172,6 +176,12 @@ def snapshot(path):
 
 
 class Migration(unittest.TestCase):
+    def test_recovery_drill(self):
+        from tests.recovery_drill import rehearse
+
+        report = rehearse(self)
+        print("RECOVERY " + json.dumps(report, sort_keys=True), flush=True)
+
     def test_from_published(self):
         from server import archive, core, documents, s3store
         from server.backup import restore

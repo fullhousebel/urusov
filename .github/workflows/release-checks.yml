@@ -1,6 +1,12 @@
 name: URUSOV release checks
 
-on: [push, pull_request, merge_group, workflow_dispatch]
+on:
+  push:
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * 1'  # Weekly rehearsal on the default branch only, UTC.
 
 permissions:
   contents: read

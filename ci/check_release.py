@@ -2,6 +2,7 @@
 
 import ast
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -19,11 +20,55 @@ REQUIREMENTS = (
 )
 SUITES = (
     ("Server", "unittest -v", 77),
-    ("Migration", "tests.release_migration -v", 1),
+    ("Migration", "tests.release_migration -v", 2),
     ("Desktop", "tests.browser", "Chromium OK"),
     ("Mobile", "tests.browser", "Chromium OK"),
     ("Roles and viewports", "tests.browser_audit", "Roles OK"),
 )
+
+
+# Only set these after approval. Backup-watch alert thresholds are not loss budgets.
+RTO_MS = None
+RPO_SECONDS = None
+
+
+def recovery_summary(lines, rto=RTO_MS, rpo=RPO_SECONDS):
+    reports = [s.removeprefix("RECOVERY ") for s in lines if s.startswith("RECOVERY ")]
+    if len(reports) != 1:
+        sys.exit("Missing or repeated disaster recovery report")
+    row = json.loads(reports[0])
+    if not (
+        isinstance(row, dict)
+        and set(row)
+        == {
+            "restore_ms",
+            "snapshot_age_s",
+            "lost_actions",
+            "fallback_age_s",
+            "fallback_gap",
+        }
+        and all(type(v) is int and 0 <= v <= 10**9 for v in row.values())
+        and row["restore_ms"] > 0
+        and row["lost_actions"] == 0
+        and row["fallback_gap"] == 1
+    ):
+        sys.exit("Invalid disaster recovery report")
+    summary = (
+        f"recovery {row['restore_ms']} ms, snapshot age {row['snapshot_age_s']} s, "
+        f"lost writes {row['lost_actions']}, fallback age {row['fallback_age_s']} s, "
+        f"fallback gap {row['fallback_gap']} (quarantined)"
+    )
+    for name, value, limit in [
+        ("RTO ms", row["restore_ms"], rto),
+        ("RPO s", max(row["snapshot_age_s"], row["fallback_age_s"]), rpo),
+    ]:
+        if limit is None:
+            summary += f", {name} not set"
+        elif type(limit) is not int or limit < 0 or value > limit:
+            sys.exit(f"{summary}, {name} limit missed or invalid")
+        else:
+            summary += f", {name} within {limit}"
+    return summary
 
 
 def git(*args, cwd=ROOT):
@@ -155,7 +200,10 @@ def run(image, src, name, command, expected):
         match = re.search(r"^Ran (\d+) tests? in ", proc.stdout, re.M)
         if not match or int(match[1]) < expected or lines[-1] != "OK":
             sys.exit(f"{name} incomplete or tests skipped")
-        return f"{match[1]} tests"
+        result = f"{match[1]} tests"
+        if command == "tests.release_migration -v":
+            result += " · " + recovery_summary(lines)
+        return result
     if expected not in lines:
         sys.exit(f"{name} did not finish")
     if command == "tests.browser_audit" and lines.count("Seller FBS 8 sizes OK") != 1:
