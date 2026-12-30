@@ -320,9 +320,22 @@ def source(path):
     ) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA query_only=ON")
-        db.execute("PRAGMA trusted_schema=OFF")
         db.execute("BEGIN")
         check(db.execute("PRAGMA user_version").fetchone()[0] == 1)
+        # Bookworm SQLite 3.40 does not mark JSON index expressions as
+        # innocuous. Load and compare the schema catalogue in this pinned
+        # read-only snapshot before disabling trust for every data query.
+        catalog = """SELECT type,name,tbl_name,sql FROM sqlite_schema
+                     WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name"""
+        actual = [tuple(row) for row in db.execute(catalog)]
+        db.execute("PRAGMA trusted_schema=OFF")
+        check(db.execute("PRAGMA trusted_schema").fetchone()[0] == 0)
+        with closing(sqlite3.connect(":memory:")) as clean:
+            clean.executescript(Path(__file__).with_name("schema.sql").read_text())
+            check(
+                actual == clean.execute(catalog).fetchall(),
+                "Неизвестная схема источника",
+            )
         yield db
 
 

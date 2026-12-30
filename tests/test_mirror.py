@@ -307,6 +307,14 @@ class OneWay(test_live.Base):
             self.c.post("/api/login", json=dict(code=code)).status_code, 401
         )
 
+    def test_reject_foreign_schema_even_at_supported_version(self):
+        with transaction() as db:
+            db.execute("CREATE VIEW unexpected AS SELECT login FROM users")
+        with self.assertRaises(Problem):
+            mirror_data.export(self.src)
+        with self.assertRaises(Problem):
+            self.ticket()
+
     def test_unsupported_record_or_broken_lot_blocks_refresh(self):
         with transaction() as db:
             w = Work(db, self.lead)
