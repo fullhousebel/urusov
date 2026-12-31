@@ -17,28 +17,27 @@ from unittest.mock import patch
 from botocore.exceptions import ClientError
 from botocore.stub import Stubber
 
-from server import archive, backup, documents, s3store
+from server import archive, backup, documents, s3store, maintenance
 from server.acceptance import Fact, import_fbs
 from tests.drill_host import execute, fingerprint, git, release, serve, switch
 from tests.legal_fixture import bundle, choice
-from tests.release_migration import BASE, archived
+from tests.release_migration import BASE, OLD_FBS, archived
 from tests.sync_fixture import accept_job, setup
 from tests.test_s3 import S3
 
-# Crash the actual init process between two DDL statements, without altering SQL.
+# Hard stop between DDL statements in the real copy migrator.
 INTERRUPT = """
-import os
-from server import core
-connect=core.connect
+import os, sys
+from server import maintenance, migrations
+apply = migrations.apply
 def trace(sql):
     if 'CREATE TABLE IF NOT EXISTS decisions' in sql:
         os._exit(73)
-def injected(*args,**kwargs):
-    db=connect(*args,**kwargs)
+def injected(db):
     db.set_trace_callback(trace)
-    return db
-core.connect=injected
-core.init()
+    apply(db)
+migrations.apply=injected
+maintenance.main(sys.argv[1:])
 """
 
 
@@ -220,28 +219,42 @@ def migration(root, sha):
     path = root / "db"
     candidate = release(root, sha)
     initial = content(path)
+    # The disposable old machine is stopped and all connections closed.
+    legacy = root / "legacy"
+    assert not any(Path(str(path)+suffix).exists() for suffix in ("-wal", "-shm", "-journal"))
+    path.rename(legacy)
+    args = ("migrate-copy", str(legacy), str(root / "approved.json"))
     switch(root, candidate)
-    execute(root, "-c", INTERRUPT, expected=73)
-    with closing(sqlite3.connect(path)) as db:
-        assert not db.execute(
-            "SELECT name FROM sqlite_schema WHERE name IN ('unique_fbs_receipt','editions','decisions')"
-        ).fetchall()
-    assert content(path) == initial
-    # Rollback before any new writes. Re-run the exact candidate twice.
+    execute(root, "-c", INTERRUPT, *args, expected=73)
+    assert not path.exists() and content(legacy) == initial
+    # Return to the unmodified old file only before opening new writes.
     switch(root, root / BASE)
+    legacy.rename(path)
     execute(root, "-m", "server", "init")
     assert content(path) == initial
+    path.rename(legacy)
     switch(root, candidate)
-    for attempt in range(2):
-        execute(root, "-m", "server", "init")
-        execute(root, "-m", "server", "documents", str(root / "approved.json"))
-        if attempt == 0:
-            once = content(path)
+    execute(root, "-m", "server.maintenance", *args)
+    assert core_gate(root) and content(legacy) == initial
+    once = content(path)
+    execute(root, "-m", "server.maintenance", *args, expected=1)
     assert content(path) == once and initial.items() <= once.items()
 
 
+def core_gate(root):
+    return (root / "db.maintenance").is_file()
+
+
+def via_proxy(client):
+    def request(path, headers):
+        data = client().request(path, extra=headers)
+        return data if isinstance(data, bytes) else json.dumps(data).encode()
+    return request
+
+
 def old_reader(root):
-    # Try the incompatible reader only on a separate copy. Never switch back.
+    # Both pre-v2 readers must reject the new DB before reaching calculations.
+    release(root, OLD_FBS)
     with TemporaryDirectory(dir=root) as scratch:
         scratch = Path(scratch)
         with (
@@ -249,27 +262,21 @@ def old_reader(root):
             closing(sqlite3.connect(scratch / "db")) as clone,
         ):
             db.backup(clone)
-        (scratch / BASE).symlink_to(root / BASE)
-        (scratch / "current").symlink_to(BASE)
-        execute(
-            scratch,
-            "-c",
-            """
-from server.core import transaction, Work
-from server.views import snapshot
-with transaction(False) as db:
-    lead=db.execute("SELECT id FROM users WHERE role='lead'").fetchone()[0]
-    try:
-        snapshot(Work(db,lead))
-    except TypeError as error:
-        import traceback,sys
-        site=traceback.extract_tb(error.__traceback__)[-1]
-        if site.name=="statements" and "invoice" in site.line:
-            sys.exit(81)
-        raise
-""",
-            expected=81,
-        )
+        for rev in (BASE, OLD_FBS):
+            (scratch / rev).symlink_to(root / rev)
+            (scratch / "pending").symlink_to(rev)
+            (scratch / "pending").replace(scratch / "current")
+            execute(scratch,"-c","""
+from server.core import transaction
+with_error = False
+try:
+    with transaction(False):
+        raise AssertionError("legacy reader admitted")
+except RuntimeError as err:
+    assert "версию базы" in str(err)
+    with_error = True
+assert with_error
+""")
 
 
 def rehearse(case):
@@ -357,11 +364,23 @@ def rehearse(case):
                 migration(root, sha)
         with serve(root, sha, bad_host=True) as (client, _):
             client().request("/api/login", {}, status=403)
+            with case.assertRaises(AssertionError):
+                maintenance.open_verified(sha, via_proxy(client))
+            assert core_gate(root)
         assert (
             content(root / "db")["journal_seq"]
             == before_update["expected"]["journal_seq"]
         )
         with serve(root, sha) as (client, _):
+            client().request("/api/login", {}, status=503)
+            client().request("/api/release-check", status=403)
+            maintenance.open_verified(sha, via_proxy(client))
+            assert not core_gate(root)
+            pre = content(root / "db")
+            for _ in range(2):
+                execute(root, "-m", "server", "init")
+                execute(root, "-m", "server", "documents", str(root / "approved.json"))
+                assert content(root / "db") == pre
             a, b = login(client, passwords, approve=True)
             assert not burst(b, nonce)
             state = verify(a, b, photo)

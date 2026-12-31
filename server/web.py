@@ -18,6 +18,7 @@ from starlette.routing import Route
 from . import accounts as auth
 from . import (
     documents,
+    maintenance,
     shipping,  # noqa: F401 - register shipment actions
     views,
 )
@@ -29,6 +30,7 @@ from .core import (
     conflict,
     dump,
     require,
+    require_open,
     transaction,
 )
 from .stock import intake_allowed, verify_changes
@@ -395,6 +397,15 @@ async def api(request):
     secure = origin.startswith("https://")
     require(secure or origin.startswith(("http://127.0.0.1:", "http://localhost:")))
     require(request.headers.get("host") == urlsplit(origin).netloc)
+    if not mirror:
+        if request.method == "GET" and op == "release-check":
+            result = await run_in_threadpool(
+                maintenance.answer,
+                request.headers.get("x-urusov-challenge", ""),
+                request.headers.get("x-urusov-proof", ""),
+            )
+            return JSONResponse(result)
+        require_open()
     if request.method == "GET" and op == "build":
         build, _ = (
             await run_in_threadpool(entry_metadata, mirror) if mirror else (BUILD, b"")

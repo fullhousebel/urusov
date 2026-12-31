@@ -10,15 +10,16 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import migrations
 from .core import connect, database, uid
 
 
 def checked(path):
-    with closing(sqlite3.connect(path)) as db:
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        migrations.validate(db, legacy=True, full=True)
         if (
             db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
             or db.execute("PRAGMA foreign_key_check").fetchall()
-            or db.execute("PRAGMA user_version").fetchone()[0] != 1
             or db.execute("SELECT COUNT(*) FROM users WHERE role='lead'").fetchone()[0]
             != 1
         ):
@@ -58,7 +59,7 @@ def backup(folder, recipient, *, public_key=None):
                 [*gpg, "--import", str(public_key)], capture_output=True, check=True
             )
         path = Path(tmp) / "snapshot"
-        with closing(connect()) as source, closing(sqlite3.connect(path)) as dst:
+        with closing(connect(snapshot=True)) as source, closing(sqlite3.connect(path)) as dst:
             source.backup(dst, pages=256)
             dst.execute("PRAGMA journal_mode=DELETE")
             dst.execute("DELETE FROM sessions")

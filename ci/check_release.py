@@ -90,9 +90,9 @@ def snapshot(sha, src):
         for node in tree.body
         if isinstance(node, ast.Assign)
         and isinstance(node.targets[0], ast.Name)
-        and node.targets[0].id in ("BASE", "VISUAL", "PREVIOUS")
+        and node.targets[0].id in ("BASE", "VISUAL", "PREVIOUS", "OLD_FBS")
     }
-    if len(revisions) != 3 or not all(
+    if len(revisions) != 4 or not all(
         re.fullmatch("[0-9a-f]{40}", v) for v in revisions.values()
     ):
         sys.exit("Missing pinned migration revisions")

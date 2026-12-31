@@ -7,6 +7,7 @@ from pathlib import Path
 from PIL import Image
 
 from server import documents as legal
+from server import migrations
 from server.accounts import session
 from server.core import Problem, init, transaction, uid
 from tests.legal_fixture import accept, bundle, choice
@@ -287,6 +288,11 @@ class Documents(Base):
             db.execute("UPDATE users SET consent='legacy'")
             db.execute("INSERT INTO records VALUES('product','test','{}')")
             users = db.execute("SELECT * FROM users").fetchall()
+            # Recreate the real 6425312 layout, including its legacy version.
+            db.execute("DROP INDEX unique_fbs_receipt")
+            db.execute("DROP TABLE migrations")
+            db.execute("PRAGMA user_version=1")
+            migrations.apply(db)
         init()
         init()
         self.publish()

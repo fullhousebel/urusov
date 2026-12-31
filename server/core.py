@@ -12,6 +12,7 @@ from typing import Annotated
 
 from pydantic import ConfigDict, Field, StringConstraints, validate_call
 
+from . import migrations
 from .contracts import MARKETS as MARKETS
 from .contracts import MSK as MSK
 from .contracts import Count as Count
@@ -73,19 +74,31 @@ def database():
     return p
 
 
-def connect(create=False):
-    p = database()
-    if not create and not p.is_file():
-        raise RuntimeError("Сначала выполни init")
-    db = sqlite3.connect(p, timeout=10, isolation_level=None)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA foreign_keys=ON")
-    if db.execute("PRAGMA user_version").fetchone()[0] not in (
-        (0, 1) if create else (1,)
-    ):
+def connect(create=False, *, snapshot=False):
+    path = database()
+    if path.is_symlink() or (not create and not path.is_file()):
+        raise RuntimeError("Проверь путь к базе")
+    mode = "ro" if snapshot else ("rwc" if create else "rw")
+    db = sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True, timeout=10, isolation_level=None)
+    try:
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        if not create:
+            migrations.validate(db, legacy=snapshot)
+        return db
+    except BaseException:
         db.close()
-        raise RuntimeError("Проверь версию базы")
-    return db
+        raise
+
+
+def gate_path():
+    path = database()
+    return path.with_name(path.name + ".maintenance")
+
+
+def require_open():
+    if os.path.lexists(gate_path()):
+        raise Problem("Идёт обновление. Повтори позже", 503)
 
 
 def fbs_inventory(db):
@@ -121,23 +134,32 @@ def fbs_inventory(db):
 
 def init():
     os.umask(0o077)
-    database().parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with closing(connect(True)) as db:
-        if db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='records'"
-        ).fetchone():
+    path = database()
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    require_open()
+    fresh = not path.exists()
+    with closing(connect(fresh)) as db, db:
+        if not fresh:
+            migrations.validate(db)
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("BEGIN IMMEDIATE")
+        require_open()
+        if not fresh:
             conflict(
                 not fbs_inventory(db)["conflicts"],
                 "Конфликт записей ФБС. Выполни python -m server check-fbs",
             )
-        db.execute("PRAGMA journal_mode=WAL")
-        db.executescript(Path(__file__).with_name("schema.sql").read_text())
+        migrations.apply(db, fresh=fresh)
 
 
 @contextmanager
 def transaction(write=True):
     with closing(connect()) as db, db:
+        if not write:
+            db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        # A writer queued before the freeze must check after obtaining SQLite's lock.
+        require_open()
         yield db
 
 

@@ -49,5 +49,9 @@ CREATE TABLE IF NOT EXISTS shop_bindings(
  uid TEXT NOT NULL REFERENCES users(id), market TEXT NOT NULL, seller TEXT NOT NULL,
  PRIMARY KEY(uid,market), UNIQUE(market,seller)
 );
-PRAGMA user_version=1;
+CREATE TABLE IF NOT EXISTS migrations(
+ version INTEGER PRIMARY KEY, records_version INTEGER NOT NULL,
+ min_reader INTEGER NOT NULL, checksum TEXT NOT NULL, applied_at INTEGER NOT NULL
+);
+PRAGMA user_version=2;
 COMMIT;

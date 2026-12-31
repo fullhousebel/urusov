@@ -96,13 +96,14 @@ class Client:
         self.gate = gate
         self.cookie = ""
 
-    def request(self, path, body=None, nonce=None, status=200, *, public=False):
+    def request(self, path, body=None, nonce=None, status=200, *, public=False, extra=None):
         headers = {
             "Origin": ORIGIN,
             "X-Urusov": "1",
             "X-Urusov-Shipments": "1",
             "Cookie": self.cookie,
         }
+        headers.update(extra or {})
         if not public:
             headers["X-Drill"] = self.gate
         if body is not None:
@@ -199,7 +200,8 @@ https://127.0.0.1:{front} {{
             try:
                 assert probe.request("/version.txt") == sha.encode()
                 probe.request("/api/state", status=503, public=True)
-                probe.request("/api/state", status=403 if bad_host else 401)
+                locked = (root / "db.maintenance").exists()
+                probe.request("/api/state", status=403 if bad_host else (503 if locked else 401))
                 break
             except (ConnectionError, AssertionError) as err:
                 if time.monotonic() >= deadline:

@@ -4,6 +4,7 @@
 set -euo pipefail
 umask 022
 install -d -m 0755 /opt/urusov/releases
+install -d -m 0700 /var/lib/urusov-release
 install -o root -g root -m 0755 "$(dirname "$0")/regcloud-preupdate.sh" /usr/local/sbin/urusov-backup-before-update
 install -o root -g root -m 0755 "$(dirname "$0")/regcloud-test.sh" /usr/local/sbin/urusov-local-tests
 install -o root -g root -m 0644 "$(dirname "$0")/verify_release.py" /usr/local/sbin/urusov-verify-release
@@ -20,6 +21,7 @@ repo=https://github.com/fullhousebel/urusov.git
 ref=refs/heads/release/published
 old=$(readlink -f /opt/urusov/current)
 current=$(git -C "$old" rev-parse HEAD)
+test ! -e /var/lib/urusov-release/transition
 target=$(git ls-remote --heads "$repo" "$ref" | cut -f1)
 [[ "$target" =~ ^[0-9a-f]{40}$ ]]
 if [[ "$target" == "$current" ]]; then
@@ -39,14 +41,14 @@ test ! -L "$new"
 changes=$(git -C "$new" status --porcelain --ignored)
 test -z "$changes"
 # A release must have a compatible schema, environment, and dependency set.
-for p in server/schema.sql server/requirements.txt server/requirements-probe.txt server/urusov.service; do
+for p in server/migrations.py server/maintenance.py server/core.py server/schema.sql server/requirements.txt server/requirements-probe.txt server/urusov.service; do
  cmp -s "$old/$p" "$new/$p" || { echo "Manual migration required: $p" >&2; exit 1; }
 done
 # Changes to backup code/units require a reviewed, separately installed copy.
 # Pin the trusted CI entry points and the transitive snapshot/trial imports too.
 for p in .github/workflows/release-checks.yml ci/{Dockerfile,check_release.py} \
          deploy/{verify_release.py,regcloud-test.sh,regcloud-preupdate.sh,regcloud-sync-install.sh} \
-         server/{__init__.py,core.py,accounts.py,shop_names.py,market_access.py,schema.sql} \
+         server/{__init__.py,core.py,migrations.py,maintenance.py,accounts.py,shop_names.py,market_access.py,schema.sql} \
          server/{contracts.py,market_contracts.py,market_reader.py,requirements-probe.txt} tests/requirements.txt \
          server/{backup.py,archive.py,s3store.py,requirements-backup.txt} \
          server/urusov-{backup.service,backup-trial.service,backup-alert@.service,snapshot.service,backup.timer}; do
@@ -56,46 +58,90 @@ done
 runuser -u urusov-check -- /usr/bin/python3 -I /usr/local/sbin/urusov-verify-release "$target"
 (cd "$new" && /usr/local/sbin/urusov-local-tests)
 [[ $(git ls-remote --heads "$repo" "$ref" | cut -f1) == "$target" ]]
-# Stop writes only after the candidate passes. Backup before changing a real database.
-systemctl stop urusov.service
-restore_old() {
- ln -sfn "$old" /opt/urusov/current.next
- mv -Tf /opt/urusov/current.next /opt/urusov/current
- systemctl start urusov.service
+# The first v1 -> v2 transition is always an offline copy, never this path.
+[[ "${old##*/}" == "$current" && ! -L "$old" ]]
+test -z "$(git -C "$old" status --porcelain --ignored)"
+state=/var/lib/urusov-release/transition
+mkdir -m 0700 "$state"
+# A hard interruption must not be mistaken for permission to resume.
+printf '%s\n' "$current" "$target" > "$state/versions"
+systemctl list-units --plain --no-legend --state=active 'urusov-acceptance@*.timer' > "$state/list"
+awk '{print $1}' "$state/list" > "$state/timers"
+mapfile -t timers < "$state/timers"
+for timer in "${timers[@]}"; do [[ $timer == urusov-acceptance@?*.timer ]]; done
+cp -a /etc/caddy/Caddyfile "$state/original"
+sync -f "$state"
+guard() {
+ (cd "$old" && runuser -u urusov -- env -i PATH=/usr/bin:/bin \
+    URUSOV_DB=/var/lib/urusov/warehouse.sqlite3 \
+    /opt/urusov/venv/bin/python -B -m server.maintenance "$@")
 }
-trap 'restore_old' ERR
-trap 'trap - ERR; restore_old; exit 1' TERM INT HUP
-count=$(/opt/urusov/venv/bin/python -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/urusov/warehouse.sqlite3?mode=ro",uri=True); print(c.execute("select count(*) from users").fetchone()[0])')
+resume_timers() {
+ if (( ${#timers[@]} )); then systemctl start "${timers[@]}"; fi
+}
+switch_code() {
+ ln -sfn "$1" /opt/urusov/current.next
+ mv -Tf /opt/urusov/current.next /opt/urusov/current
+}
+reload_proxy() {
+ caddy validate --config "$1" --adapter caddyfile
+ install -m 0644 "$1" /etc/caddy/Caddyfile.next
+ mv -Tf /etc/caddy/Caddyfile.next /etc/caddy/Caddyfile
+ systemctl reload caddy
+}
+ready() {
+ for n in $(seq 1 15); do
+  if curl --fail --silent --max-time 1 http://127.0.0.1:8090/maket/operations/ >/dev/null; then break; fi
+  sleep 1
+ done
+ curl --fail --silent --max-time 3 http://127.0.0.1:8090/maket/operations/ >/dev/null
+ test "$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' -H 'Host: ffurusov.ru' http://127.0.0.1:8090/api/state)" = 503
+ test "$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/.git/config)" = 404
+}
+finish() {
+ # The final permission to write is irreversible. No code rollback from here.
+ mv -T "$state" "$state.done.$(date +%s%N)"
+}
+restore_old() {
+ trap - ERR TERM INT HUP
+ guard held || exit 1
+ systemctl stop urusov.service
+ switch_code "$old"
+ reload_proxy "$state/original"
+ systemctl start urusov.service
+ ready
+ resume_timers
+ guard open "$current"
+ finish
+ exit 1
+}
+# No change of DB contract, guard or snapshot code is permitted above.
+guard freeze
+trap 'restore_old' ERR TERM INT HUP
+if (( ${#timers[@]} )); then systemctl stop "${timers[@]}"; fi
+systemctl stop 'urusov-acceptance@*.service'
+systemctl stop urusov.service
+count=$(/opt/urusov/venv/bin/python -I -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/urusov/warehouse.sqlite3?mode=ro",uri=True); print(c.execute("select count(*) from users").fetchone()[0])')
+[[ "$count" =~ ^[0-9]+$ ]]
 if [[ "$count" != 0 ]]; then
- # Required independent storage and recorded recovery test; never invent this marker.
  test -s /etc/urusov/backup-restore-verified
  /usr/local/sbin/urusov-backup-before-update
 fi
-ln -sfn "$new" /opt/urusov/current.next
-mv -Tf /opt/urusov/current.next /opt/urusov/current
+guard held
+switch_code "$new"
 systemctl start urusov.service
-for n in $(seq 1 10); do
- if curl --fail --silent --max-time 1 http://127.0.0.1:8090/maket/operations/ >/dev/null; then break; fi
- sleep 1
-done
-curl --fail --silent --max-time 3 http://127.0.0.1:8090/maket/operations/ >/dev/null
-test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: ffurusov.ru' http://127.0.0.1:8090/api/state)" = 401
-test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/.git/config)" = 404
-# Replace only the version response and reload. Roll back service if validation fails.
-tmpconfig=$(mktemp /etc/caddy/urusov-sync.XXXXXX)
-sed "s@respond /version.txt \"[0-9a-f]*\"@respond /version.txt \"$target\"@" /etc/caddy/Caddyfile > "$tmpconfig"
-grep -Fq "respond /version.txt \"$target\"" "$tmpconfig"
-caddy validate --config "$tmpconfig" --adapter caddyfile
-cp -a /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before-sync
-install -m 0644 "$tmpconfig" /etc/caddy/Caddyfile
-if ! systemctl reload caddy; then
- cp -a /etc/caddy/Caddyfile.before-sync /etc/caddy/Caddyfile
- systemctl reload caddy
- false
-fi
-rm -f "$tmpconfig"
+ready
+sed "s@respond /version.txt \"[0-9a-f]*\"@respond /version.txt \"$target\"@" "$state/original" > "$state/candidate"
+grep -Fq "respond /version.txt \"$target\"" "$state/candidate"
+reload_proxy "$state/candidate"
+resume_timers
+# If the probe fails the durable gate remains closed. After a successful
+# unlink (including a lost acknowledgement), never switch to the old code.
+guard open "$target"
 trap - ERR TERM INT HUP
+finish
 echo "Published $target"
+
 SYNC
 chmod 0755 /usr/local/sbin/urusov-release-sync
 cat > /etc/systemd/system/urusov-release-sync.service <<'EOF'

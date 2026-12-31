@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 BASE = "6425312299a405f8bd0408b914d07660866f0f61"
+OLD_FBS = "ebd68b782c8fd3378d2c1b57d6ef8f95309dcb20"
 VISUAL = "e1886db35a9aaf76068416d7ee2a36ac6047963d"
 PREVIOUS = "0a83343a03d8e2be71b90affa126e13f3c417a68"
 ORIGIN = "https://warehouse.invalid"
@@ -51,6 +52,8 @@ def legacy_run(revision):
             consent=accounts.policy()[1],
         )
 
+    if revision == PREVIOUS:
+        core.init()
     if revision == BASE:
         core.init()
         first = secrets.token_urlsafe(24)
@@ -101,11 +104,12 @@ def legacy_run(revision):
             post(c, "login", login=login, password=passwords[login])
     if revision == PREVIOUS:
         from server import documents
-        from tests.legal_fixture import bundle, choice
+        from tests.legal_fixture import accept, bundle, choice
 
         with core.transaction() as db:
             documents.publish(db, bundle())
         for c in (a, b):
+            accept(c)
             docs = c.get("/api/agreements").json()
             assert "publication" in docs
             post(c, "agreements", publication=choice(docs["publication"], "granted"))
@@ -183,7 +187,7 @@ class Migration(unittest.TestCase):
         print("RECOVERY " + json.dumps(report, sort_keys=True), flush=True)
 
     def test_from_published(self):
-        from server import archive, core, documents, s3store
+        from server import archive, core, documents, s3store, migrations
         from server.backup import restore
         from server.stock import verify_lots
         from tests.legal_fixture import accept, bundle
@@ -227,6 +231,15 @@ class Migration(unittest.TestCase):
         print("e1886db login and stock OK")
 
         with patch.dict(os.environ, URUSOV_ORIGIN=ORIGIN):
+            with self.assertRaises(RuntimeError):
+                core.init()
+            # Low-level transaction rehearsal on this disposable legacy fixture.
+            def upgrade(path):
+                with closing(sqlite3.connect(path, isolation_level=None)) as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    migrations.apply(db)
+                    migrations.apply(db)
+            upgrade(source)
             core.init()
             core.init()
             assert snapshot(source) == before
@@ -262,7 +275,18 @@ class Migration(unittest.TestCase):
             assert all(after[k] == before[k] for k in ("users", "records", "photos"))
             # Exercise the previous six-document application on the same isolated
             # warehouse, with both a grant and a withdrawal in the historical log.
-            archived(PREVIOUS, root / "previous", source, passwords)
+            # Build the six-document legacy database on its own v1 copy.
+            archived(PREVIOUS, root / "previous", visual_db, passwords)
+            with closing(sqlite3.connect(visual_db)) as historical:
+                old_history = historical.execute(
+                    "SELECT * FROM editions JOIN decisions ON editions.id=decisions.edition ORDER BY seq"
+                ).fetchall()
+            upgrade(visual_db)
+            source = visual_db
+            os.environ["URUSOV_DB"] = str(source)
+            a, b = client(), client()
+            for c, login in [(a, "old"), (b, "shop")]:
+                assert c.post("/api/login", json=dict(login=login, password=passwords[login])).status_code == 200
 
             def history(db):
                 return [
@@ -274,6 +298,7 @@ class Migration(unittest.TestCase):
 
             with core.transaction(False) as db:
                 original = history(db)
+                assert original == old_history
                 assert [
                     row["status"]
                     for row in db.execute(

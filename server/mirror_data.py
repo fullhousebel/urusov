@@ -9,7 +9,7 @@ from contextlib import closing, contextmanager
 from datetime import date, datetime
 from pathlib import Path
 
-from . import accounts, documents
+from . import accounts, documents, migrations
 from .contracts import MARKETS, check, require
 from .core import dump, uid
 
@@ -321,7 +321,7 @@ def source(path):
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
-        check(db.execute("PRAGMA user_version").fetchone()[0] == 1)
+        check(db.execute("PRAGMA user_version").fetchone()[0] == migrations.VERSION)
         # Bookworm SQLite 3.40 does not mark JSON index expressions as
         # innocuous. Load and compare the schema catalogue in this pinned
         # read-only snapshot before disabling trust for every data query.
@@ -336,6 +336,7 @@ def source(path):
                 actual == clean.execute(catalog).fetchall(),
                 "Неизвестная схема источника",
             )
+        migrations.validate(db)
         yield db
 
 

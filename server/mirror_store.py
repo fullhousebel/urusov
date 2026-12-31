@@ -17,7 +17,7 @@ from .core import Work, conflict, dump, fbs_inventory
 from .mirror_data import GRANT_TTL, LIFETIME, MAX_BYTES, Projection
 from .stock import verify_lots
 
-VERSION = 1901  # Deliberately incompatible with core.connect (production version 1).
+VERSION = 1901  # Deliberately incompatible with core.connect (production version 2).
 SESSION_TTL = 1800
 SIDECARS = ("-wal", "-shm", "-journal")
 
