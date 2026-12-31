@@ -233,12 +233,14 @@ class Migration(unittest.TestCase):
         with patch.dict(os.environ, URUSOV_ORIGIN=ORIGIN):
             with self.assertRaises(RuntimeError):
                 core.init()
+
             # Low-level transaction rehearsal on this disposable legacy fixture.
             def upgrade(path):
                 with closing(sqlite3.connect(path, isolation_level=None)) as db, db:
                     db.execute("BEGIN IMMEDIATE")
                     migrations.apply(db)
                     migrations.apply(db)
+
             upgrade(source)
             core.init()
             core.init()
@@ -286,7 +288,12 @@ class Migration(unittest.TestCase):
             os.environ["URUSOV_DB"] = str(source)
             a, b = client(), client()
             for c, login in [(a, "old"), (b, "shop")]:
-                assert c.post("/api/login", json=dict(login=login, password=passwords[login])).status_code == 200
+                assert (
+                    c.post(
+                        "/api/login", json=dict(login=login, password=passwords[login])
+                    ).status_code
+                    == 200
+                )
 
             def history(db):
                 return [

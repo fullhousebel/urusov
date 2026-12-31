@@ -5,6 +5,7 @@ import os
 import re
 import sqlite3
 import time
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -19,6 +20,7 @@ from . import accounts as auth
 from . import (
     documents,
     maintenance,
+    migrations,
     shipping,  # noqa: F401 - register shipment actions
     views,
 )
@@ -28,6 +30,7 @@ from .core import (
     audit,
     check,
     conflict,
+    connect,
     dump,
     require,
     require_open,
@@ -473,7 +476,15 @@ class Headers:
 
 
 def make_app(mirror=None):
+    @asynccontextmanager
+    async def lifespan(app):
+        if mirror is None:
+            with closing(connect()) as db:
+                migrations.validate(db, full=True)
+        yield
+
     app = Starlette(
+        lifespan=lifespan,
         routes=[
             Route("/api/{op:path}", api, methods=["GET", "POST"]),
             Route("/{path:path}", files),

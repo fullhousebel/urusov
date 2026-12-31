@@ -58,6 +58,8 @@ done
 runuser -u urusov-check -- /usr/bin/python3 -I /usr/local/sbin/urusov-verify-release "$target"
 (cd "$new" && /usr/local/sbin/urusov-local-tests)
 [[ $(git ls-remote --heads "$repo" "$ref" | cut -f1) == "$target" ]]
+test "$(grep -E '^[[:space:]]*URUSOV_DB[[:space:]]*=' /etc/urusov/web.env)" = URUSOV_DB=/var/lib/urusov/warehouse.sqlite3
+test "$(grep -E '^[[:space:]]*URUSOV_ORIGIN[[:space:]]*=' /etc/urusov/web.env)" = URUSOV_ORIGIN=https://ffurusov.ru
 # The first v1 -> v2 transition is always an offline copy, never this path.
 [[ "${old##*/}" == "$current" && ! -L "$old" ]]
 test -z "$(git -C "$old" status --porcelain --ignored)"
@@ -103,8 +105,8 @@ finish() {
  mv -T "$state" "$state.done.$(date +%s%N)"
 }
 restore_old() {
- trap - ERR TERM INT HUP
- guard held || exit 1
+ trap - EXIT TERM INT HUP
+ guard held "$lock_id" || exit 1
  systemctl stop urusov.service
  switch_code "$old"
  reload_proxy "$state/original"
@@ -116,8 +118,12 @@ restore_old() {
  exit 1
 }
 # No change of DB contract, guard or snapshot code is permitted above.
-guard freeze
-trap 'restore_old' ERR TERM INT HUP
+lock_id=$(guard freeze)
+[[ "$lock_id" =~ ^[0-9a-f]{64}$ ]]
+printf '%s\n' "$lock_id" > "$state/lock-id"
+sync -f "$state"
+trap 'restore_old' EXIT
+trap 'exit 1' TERM INT HUP
 if (( ${#timers[@]} )); then systemctl stop "${timers[@]}"; fi
 systemctl stop 'urusov-acceptance@*.service'
 systemctl stop urusov.service
@@ -127,7 +133,7 @@ if [[ "$count" != 0 ]]; then
  test -s /etc/urusov/backup-restore-verified
  /usr/local/sbin/urusov-backup-before-update
 fi
-guard held
+guard held "$lock_id"
 switch_code "$new"
 systemctl start urusov.service
 ready
@@ -138,7 +144,7 @@ resume_timers
 # If the probe fails the durable gate remains closed. After a successful
 # unlink (including a lost acknowledgement), never switch to the old code.
 guard open "$target"
-trap - ERR TERM INT HUP
+trap - EXIT TERM INT HUP
 finish
 echo "Published $target"
 

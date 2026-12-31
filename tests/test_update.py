@@ -69,54 +69,111 @@ esac
         self.assertNotEqual(self.check("fresh"), 0)
 
     def test_auto_update_rollback(self):
-        # Exercise the actual embedded release shell up to the link swap. Only
-        # shell stubs are allowed to stop/start services or switch a release.
-        embedded = (
-            (DEPLOY / "regcloud-sync-install.sh")
-            .read_text()
-            .split("<<'SYNC'\n", 1)[1]
-            .split("\nSYNC\n", 1)[0]
-        )
-        gate = embedded[
-            embedded.index("systemctl stop urusov.service") : embedded.index(
-                "systemctl start urusov.service\nfor n in"
-            )
-        ]
-        gate = (
-            gate.replace(
-                "/etc/urusov/backup-restore-verified", "backup-restore-verified"
-            )
-            .replace("/usr/local/sbin/urusov-backup-before-update", "bash check")
-            .replace("/opt/urusov/venv/bin/python", "count_users")
-        )
+        # Run the actual transition in a private filesystem. All OS operations
+        # on services, proxy, Git and the production Python are stand-ins.
+        script = (DEPLOY / "regcloud-sync-install.sh").read_text()
+        gate = script[script.index("# The first v1") : script.index("\nSYNC\n")]
         self.assertNotIn("mountpoint", gate)
-        script = (
-            """set -euo pipefail
-old=old
-new=new
-systemctl() { echo "$1" >> calls; }
-ln() { echo "$2" >> calls; }
-mv() { :; }
-count_users() { echo "$N"; }
-"""
-            + gate
-        )
-        for case, n, success in [
-            ("failure", 1, False),
-            ("stale", 1, False),
-            ("fresh", 1, True),
-            ("failure", 0, True),
+        for case, n, success, committed in [
+            ("failure", 1, False, False),
+            ("stale", 1, False, False),
+            ("trial", 1, False, False),
+            ("missing", 1, False, False),
+            ("fresh", 1, True, True),
+            ("failure", 0, True, True),
+            ("timeout", 1, False, False),
+            ("reload", 1, False, False),
+            ("probe", 1, False, False),
+            ("lost_ack", 1, False, True),
         ]:
-            calls = self.folder / "calls"
-            calls.write_text("")
-            r = subprocess.run(
-                ["bash", "-c", script],
-                env=dict(PATH=str(self.folder) + ":/usr/bin:/bin", CASE=case, N=str(n)),
-                cwd=self.folder,
-                capture_output=True,
-            )
-            self.assertEqual(r.returncode == 0, success)
-            self.assertEqual(
-                calls.read_text().splitlines(),
-                ["stop", "new"] if success else ["stop", "old", "start"],
-            )
+            with (
+                self.subTest(case=case, users=n),
+                tempfile.TemporaryDirectory(dir=self.folder) as temp,
+            ):
+                root = Path(temp)
+                for name in ("old", "new", "state"):
+                    (root / name).mkdir()
+                (root / "current").symlink_to("old")
+                (root / "Caddyfile").write_text(
+                    'respond /version.txt "' + "a" * 40 + '"\n'
+                )
+                local = (
+                    gate.replace("/etc/caddy/", temp + "/")
+                    .replace("/var/lib/urusov-release/", temp + "/state/")
+                    .replace("/opt/urusov/venv/bin/python -I", "count_users")
+                    .replace("/opt/urusov/", temp + "/")
+                    .replace(
+                        "/etc/urusov/backup-restore-verified",
+                        str(self.folder / "backup-restore-verified"),
+                    )
+                    .replace(
+                        "/usr/local/sbin/urusov-backup-before-update",
+                        "(cd .. && bash check)",
+                    )
+                    .replace(
+                        '[[ "${old##*/}" == "$current" && ! -L "$old" ]]',
+                        'test -d "$old"',
+                    )
+                )
+                prefix = """
+set -eu -o pipefail
+old=$PWD/old new=$PWD/new log=$PWD/calls marker=$PWD/held
+current=$(printf 'a%.0s' {1..40}) target=$(printf 'b%.0s' {1..40})
+git() { :; }
+count_users() { test -f "$marker"; echo "$N"; }
+caddy() { :; }
+curl() { case "${*: -1}" in */api/state) echo 503;; */config) echo 404;; esac; return 0; }
+systemctl() {
+ echo "$*" >> "$log"
+ case "$1" in
+  list-units) echo "urusov-acceptance@only.timer loaded active";;
+  reload) if [[ $CASE = reload && $(readlink current) = "$new" ]]; then return 1; fi;;
+ esac
+ return 0
+}
+runuser() {
+ while [[ $1 != server.maintenance ]]; do shift; done
+ shift
+ echo "$*" >> "$log"
+ case "$1" in
+  freeze) test "$CASE" != timeout || return 1; touch "$marker"; printf '%064d' 0;;
+  held) test -f "$marker";;
+  open)
+   test -f "$marker"
+   if [[ $CASE = probe && $2 = "$target" ]]; then return 1; fi
+   mv "$marker" "$marker.open"
+   if [[ $CASE = lost_ack && $2 = "$target" ]]; then
+    echo committed >> "$log"
+    return 1
+   fi;;
+ esac
+}
+"""
+                result = subprocess.run(
+                    ["bash", "-c", prefix + local],
+                    env=dict(
+                        PATH=str(self.folder) + ":/usr/bin:/bin", CASE=case, N=str(n)
+                    ),
+                    cwd=root,
+                    capture_output=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode == 0, success, result.stderr)
+                calls = (root / "calls").read_text().splitlines()
+                self.assertEqual(
+                    (root / "current").resolve(), root / ("new" if committed else "old")
+                )
+                self.assertIn(
+                    ("b" if committed else "a") * 40, (root / "Caddyfile").read_text()
+                )
+                if case == "timeout":
+                    self.assertNotIn("stop urusov.service", calls)
+                    continue
+                self.assertIn("stop urusov-acceptance@only.timer", calls)
+                self.assertIn("start urusov-acceptance@only.timer", calls)
+                self.assertFalse((root / "held").exists())
+                if case == "lost_ack":
+                    self.assertEqual(calls[-2:], ["committed", "held " + "0" * 64])
+                    self.assertTrue((root / "state/transition").exists())
+                else:
+                    self.assertFalse((root / "state/transition").exists())

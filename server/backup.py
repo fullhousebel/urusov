@@ -59,7 +59,10 @@ def backup(folder, recipient, *, public_key=None):
                 [*gpg, "--import", str(public_key)], capture_output=True, check=True
             )
         path = Path(tmp) / "snapshot"
-        with closing(connect(snapshot=True)) as source, closing(sqlite3.connect(path)) as dst:
+        with (
+            closing(connect(snapshot=True)) as source,
+            closing(sqlite3.connect(path)) as dst,
+        ):
             source.backup(dst, pages=256)
             dst.execute("PRAGMA journal_mode=DELETE")
             dst.execute("DELETE FROM sessions")

@@ -56,7 +56,9 @@ def integrity(db):
     if (
         [r[0] for r in db.execute("PRAGMA integrity_check")] != ["ok"]
         or db.execute("PRAGMA foreign_key_check").fetchone()
-        or db.execute("SELECT 1 FROM records WHERE json_type(data)!='object' LIMIT 1").fetchone()
+        or db.execute(
+            "SELECT 1 FROM records WHERE json_type(data)!='object' LIMIT 1"
+        ).fetchone()
     ):
         raise ValueError("Проверка базы не пройдена")
 
@@ -76,11 +78,14 @@ def apply(db, *, fresh=False):
         integrity(db)
     statement = ""
     for line in SQL.splitlines(keepends=True):
+        if not statement and (
+            line.startswith("--") or line.strip() in ("BEGIN IMMEDIATE;", "COMMIT;")
+        ):
+            continue
         statement += line
         if not sqlite3.complete_statement(statement):
             continue
-        if line.strip() not in ("BEGIN IMMEDIATE;", "COMMIT;"):
-            db.execute(statement)
+        db.execute(statement)
         statement = ""
     if statement.strip():
         raise ValueError("Незаконченная миграция")

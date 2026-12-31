@@ -2,12 +2,11 @@
 
 import re
 import shlex
-import unittest
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
 from server.web import ASSETS, BUILD, ROOT
-from tests.test_live import client
+from tests.test_live import Base, client
 
 ENTRY = "/maket/operations/"
 
@@ -23,7 +22,7 @@ class Styles(HTMLParser):
             self.paths.append(urlsplit(urljoin(ENTRY, link["href"])).path)
 
 
-class ReleasePaths(unittest.TestCase):
+class ReleasePaths(Base):
     def test_server_entry_and_cascade(self):
         with client() as c:
             for path in ("/", ENTRY.rstrip("/")):

@@ -19,7 +19,7 @@ from botocore.stub import Stubber
 
 from server import archive, backup, documents, s3store, maintenance
 from server.acceptance import Fact, import_fbs
-from tests.drill_host import execute, fingerprint, git, release, serve, switch
+from tests.drill_host import database, execute, fingerprint, git, release, serve, switch
 from tests.legal_fixture import bundle, choice
 from tests.release_migration import BASE, OLD_FBS, archived
 from tests.sync_fixture import accept_job, setup
@@ -74,7 +74,7 @@ def machine(storage):
             path = root / name
             path.write_bytes(value)
             path.chmod(0o600)
-        with patch.dict(os.environ, URUSOV_DB=str(root / "db")):
+        with patch.dict(os.environ, URUSOV_DB=str(database(root))):
             yield root
     assert not root.exists()
 
@@ -93,7 +93,7 @@ def save(storage, root, sha):
             receipt=receipt,
             sha=sha,
             schema=fingerprint(root / sha / "server/schema.sql"),
-            expected=content(root / "db"),
+            expected=content(database(root)),
             protected={
                 f: fingerprint(root / f) for f in ("approved.json", "cert", "key")
             },
@@ -114,7 +114,7 @@ def recover(storage, root, manifest, sha):
     cipher = s3store.download(storage.reader, storage.config, receipt, root)
     code = release(root, sha)
     assert fingerprint(code / "server/schema.sql") == manifest["schema"]
-    path = root / "db"
+    path = database(root)
     with patch.dict(os.environ, GNUPGHOME=str(storage.recovery)):
         backup.restore(cipher, path)
     assert path.stat().st_mode & 0o077 == 0
@@ -216,23 +216,21 @@ def maintenance_pressure(seller):
 
 
 def migration(root, sha):
-    path = root / "db"
     candidate = release(root, sha)
-    initial = content(path)
-    # The disposable old machine is stopped and all connections closed.
-    legacy = root / "legacy"
-    assert not any(Path(str(path)+suffix).exists() for suffix in ("-wal", "-shm", "-journal"))
-    path.rename(legacy)
+    legacy = database(root)
+    initial = content(legacy)
+    path = root / "next.db"
+    os.environ["URUSOV_DB"] = str(path)
     args = ("migrate-copy", str(legacy), str(root / "approved.json"))
     switch(root, candidate)
     execute(root, "-c", INTERRUPT, *args, expected=73)
     assert not path.exists() and content(legacy) == initial
     # Return to the unmodified old file only before opening new writes.
     switch(root, root / BASE)
-    legacy.rename(path)
+    os.environ["URUSOV_DB"] = str(legacy)
     execute(root, "-m", "server", "init")
-    assert content(path) == initial
-    path.rename(legacy)
+    assert content(legacy) == initial
+    os.environ["URUSOV_DB"] = str(path)
     switch(root, candidate)
     execute(root, "-m", "server.maintenance", *args)
     assert core_gate(root) and content(legacy) == initial
@@ -242,13 +240,14 @@ def migration(root, sha):
 
 
 def core_gate(root):
-    return (root / "db.maintenance").is_file()
+    return Path(str(database(root)) + ".maintenance").is_file()
 
 
 def via_proxy(client):
     def request(path, headers):
         data = client().request(path, extra=headers)
         return data if isinstance(data, bytes) else json.dumps(data).encode()
+
     return request
 
 
@@ -258,7 +257,7 @@ def old_reader(root):
     with TemporaryDirectory(dir=root) as scratch:
         scratch = Path(scratch)
         with (
-            closing(sqlite3.connect(root / "db")) as db,
+            closing(sqlite3.connect(database(root))) as db,
             closing(sqlite3.connect(scratch / "db")) as clone,
         ):
             db.backup(clone)
@@ -266,7 +265,10 @@ def old_reader(root):
             (scratch / rev).symlink_to(root / rev)
             (scratch / "pending").symlink_to(rev)
             (scratch / "pending").replace(scratch / "current")
-            execute(scratch,"-c","""
+            execute(
+                scratch,
+                "-c",
+                """
 from server.core import transaction
 with_error = False
 try:
@@ -276,7 +278,8 @@ except RuntimeError as err:
     assert "версию базы" in str(err)
     with_error = True
 assert with_error
-""")
+""",
+            )
 
 
 def rehearse(case):
@@ -293,7 +296,7 @@ def rehearse(case):
     passwords = {k: secrets.token_urlsafe(24) for k in ("old", "shop")}
     nonce = secrets.token_hex(12)
     with machine(storage) as root:
-        archived(BASE, root / BASE, root / "db", passwords)
+        archived(BASE, root / BASE, database(root), passwords)
         switch(root, root / BASE)
         with serve(root, BASE) as (client, _):
             a, b = login(client, passwords)
@@ -347,7 +350,7 @@ def rehearse(case):
                 dict(latest, protected=dict(latest["protected"], cert="changed")),
                 BASE,
             )
-        assert not (root / "db").exists()
+        assert not (database(root)).exists()
         recover(storage, root, latest, BASE)
         with serve(root, BASE) as (client, app):
             expired = client()
@@ -368,7 +371,7 @@ def rehearse(case):
                 maintenance.open_verified(sha, via_proxy(client))
             assert core_gate(root)
         assert (
-            content(root / "db")["journal_seq"]
+            content(database(root))["journal_seq"]
             == before_update["expected"]["journal_seq"]
         )
         with serve(root, sha) as (client, _):
@@ -376,21 +379,21 @@ def rehearse(case):
             client().request("/api/release-check", status=403)
             maintenance.open_verified(sha, via_proxy(client))
             assert not core_gate(root)
-            pre = content(root / "db")
+            pre = content(database(root))
             for _ in range(2):
                 execute(root, "-m", "server", "init")
                 execute(root, "-m", "server", "documents", str(root / "approved.json"))
-                assert content(root / "db") == pre
+                assert content(database(root)) == pre
             a, b = login(client, passwords, approve=True)
             assert not burst(b, nonce)
             state = verify(a, b, photo)
             (job,) = state["jobs"]
             assert accept_job(job["id"]) == "review"
             assert a.request("/api/state")["fbsReviews"][0]["issues"] == ["tariff"]
-            preserved = content(root / "db")
+            preserved = content(database(root))
             old_reader(root)
             assert (
-                content(root / "db") == preserved
+                content(database(root)) == preserved
                 and (root / "current").resolve() == root / sha
             )
             a.request("/api/tariff", dict(service="unit", price=3000))
@@ -401,7 +404,7 @@ def rehearse(case):
             verify(a, b, photo, posted=True)
             current = save(storage, root, sha)
             stale = a.cookie
-            final = content(root / "db")
+            final = content(database(root))
             assert final == current["expected"]
 
     # Full loss of the current application, including code, web settings and DB.

@@ -79,7 +79,9 @@ def connect(create=False, *, snapshot=False):
     if path.is_symlink() or (not create and not path.is_file()):
         raise RuntimeError("Проверь путь к базе")
     mode = "ro" if snapshot else ("rwc" if create else "rw")
-    db = sqlite3.connect(path.as_uri() + "?mode=" + mode, uri=True, timeout=10, isolation_level=None)
+    db = sqlite3.connect(
+        path.as_uri() + "?mode=" + mode, uri=True, timeout=10, isolation_level=None
+    )
     try:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")

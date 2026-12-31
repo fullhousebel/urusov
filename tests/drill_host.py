@@ -11,6 +11,7 @@ import sys
 import time
 from contextlib import closing, contextmanager
 from http.client import HTTPSConnection
+from pathlib import Path
 
 from tests.release_migration import ORIGIN, extract
 
@@ -39,6 +40,13 @@ def fingerprint(file):
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
+def database(root):
+    # Both files can coexist, including any WAL and SHM sidecars.
+    return root / (
+        "next.db" if os.environ.get("URUSOV_DB") == str(root / "next.db") else "db"
+    )
+
+
 def environment(root):
     # No inherited keyring, credentials, proxy, cloud or warehouse configuration.
     return dict(
@@ -47,7 +55,7 @@ def environment(root):
         LANG="C.UTF-8",
         URUSOV_ORIGIN=ORIGIN,
         URUSOV_CONSENT="migration-fixture",
-        URUSOV_DB=str(root / "db"),
+        URUSOV_DB=str(database(root)),
         PYTHONDONTWRITEBYTECODE="1",
     )
 
@@ -96,7 +104,9 @@ class Client:
         self.gate = gate
         self.cookie = ""
 
-    def request(self, path, body=None, nonce=None, status=200, *, public=False, extra=None):
+    def request(
+        self, path, body=None, nonce=None, status=200, *, public=False, extra=None
+    ):
         headers = {
             "Origin": ORIGIN,
             "X-Urusov": "1",
@@ -200,8 +210,10 @@ https://127.0.0.1:{front} {{
             try:
                 assert probe.request("/version.txt") == sha.encode()
                 probe.request("/api/state", status=503, public=True)
-                locked = (root / "db.maintenance").exists()
-                probe.request("/api/state", status=403 if bad_host else (503 if locked else 401))
+                locked = Path(str(database(root)) + ".maintenance").exists()
+                probe.request(
+                    "/api/state", status=403 if bad_host else (503 if locked else 401)
+                )
                 break
             except (ConnectionError, AssertionError) as err:
                 if time.monotonic() >= deadline:
