@@ -186,6 +186,75 @@ class Migration(unittest.TestCase):
         report = rehearse(self)
         print("RECOVERY " + json.dumps(report, sort_keys=True), flush=True)
 
+    def check_recovered_lead(self, path, secret):
+        """Use only the new decrypted file, after a normal post-migration login."""
+        from server import core, documents, lead_recovery
+        from tests.legal_fixture import bundle
+        from tests.test_live import client
+
+        def post(c, method, status=200, **args):
+            self.assertEqual(c.post("/api/" + method, json=args).status_code, status)
+
+        def permanent():
+            with core.transaction(False) as db:
+                return {
+                    table: [
+                        tuple(r)
+                        for r in db.execute(f"SELECT * FROM {table} ORDER BY rowid")
+                    ]
+                    for table in ("avatars", "decisions", "editions", "shop_bindings")
+                }
+
+        with patch.dict(os.environ, URUSOV_DB=str(path), URUSOV_ORIGIN=ORIGIN):
+            first, second = client(), client()
+            before = snapshot(path)
+            protected = permanent()
+            with core.transaction(False) as db:
+                lead = db.execute("SELECT id FROM users WHERE role='lead'").fetchone()[
+                    0
+                ]
+                self.assertTrue(documents.ready(documents.current(db, lead)))
+            post(first, "login", login="old", password=secret)
+            self.assertEqual(first.get("/api/state").json()["me"]["id"], lead)
+            reserve, new_code, temporary, personal = (
+                secrets.token_urlsafe(32) for _ in range(4)
+            )
+            self.assertTrue(lead_recovery.change(bundle(), "old", secret, reserve))
+            self.assertEqual(snapshot(path)["users"], before["users"])
+            self.assertTrue(
+                lead_recovery.change(bundle(), "old", reserve, new_code, temporary)
+            )
+            self.assertEqual(first.get("/api/state").status_code, 401)
+            post(second, "login", login="old", password=temporary)
+            self.assertTrue(second.get("/api/state").json()["recovery"])
+            post(client(), "login", 401, login="old", password=temporary)
+            post(second, "setup", password=personal, repeat=personal)
+            post(client(), "login", 401, login="old", password=secret)
+            post(first, "login", login="old", password=personal)
+            self.assertEqual(first.get("/api/state").json()["me"]["id"], lead)
+            after = snapshot(path)
+            self.assertEqual(
+                before["journal"], after["journal"][: len(before["journal"])]
+            )
+            for table in ("records", "photos"):
+                self.assertEqual(before[table], after[table])
+            self.assertEqual(protected, permanent())
+            for original, changed in zip(before["users"], after["users"], strict=True):
+                if original[0] == lead:
+                    self.assertNotEqual(original[2], changed[2])
+                    self.assertEqual(
+                        original[:2] + original[3:], changed[:2] + changed[3:]
+                    )
+                else:
+                    self.assertEqual(original, changed)
+            with core.transaction(False) as db:
+                self.assertEqual(
+                    db.execute(
+                        "SELECT count(*) FROM users WHERE role='lead'"
+                    ).fetchone()[0],
+                    1,
+                )
+
     def test_from_published(self):
         from server import archive, core, documents, s3store, migrations
         from server.backup import restore
@@ -330,7 +399,12 @@ class Migration(unittest.TestCase):
                 verify_lots(core.Work(db, lead["id"]))
                 for row in db.execute("SELECT id FROM users WHERE temporary=0"):
                     assert documents.ready(documents.current(db, row["id"]))
-            print("Migration, old passwords, permissions, documents and restore OK")
+            live_fixture = snapshot(source)
+            self.check_recovered_lead(restored, passwords["old"])
+            self.assertEqual(snapshot(source), live_fixture)
+            print(
+                "Migration, old passwords, permissions, documents and isolated recovery OK"
+            )
 
 
 if __name__ == "__main__":

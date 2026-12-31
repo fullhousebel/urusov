@@ -333,7 +333,7 @@ def access_directory(w, data):
             journal=[
                 dict(r)
                 for r in w.db.execute(
-                    "SELECT uid,stamp,action,target,details FROM journal WHERE action IN ('invite','access','share','reset','revoke_sessions','password_recovered','login_changed','password_changed','setup') ORDER BY seq DESC LIMIT 200"
+                    "SELECT uid,stamp,action,target,details FROM journal WHERE action IN ('invite','access','share','reset','revoke_sessions','lead_recovery_enrolled','lead_recovery_issued','password_recovered','login_changed','password_changed','setup') ORDER BY seq DESC LIMIT 200"
                 )
             ],
         )

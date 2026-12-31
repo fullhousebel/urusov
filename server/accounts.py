@@ -357,23 +357,30 @@ def access(w: Work, target: Id, enabled: bool, flags: list[Flag]):
     return target
 
 
+def replace_temporary(db, ident, login, hashed, state, expires):
+    """Call only after a role-specific authorization, inside the writer transaction."""
+    db.execute(
+        "UPDATE users SET password=?,temporary=?,expires=? WHERE id=?",
+        (hashed, state, expires, ident),
+    )
+    db.execute("DELETE FROM sessions WHERE uid=?", (ident,))
+    db.execute(
+        "DELETE FROM failures WHERE subject=?",
+        (digest(login_name(login, legacy=True)),),
+    )
+
+
 @action
 def reset(w: Work, target: Id):
     require(w.lead and w.me != target)
     p = w.member(target)
-    w.db.execute(
-        "UPDATE users SET password=?,temporary=?,expires=? WHERE id=?",
-        (
-            temporary(w, p["login"]),
-            INVITED if p["temporary"] in (INVITED, ACTIVATING) else RECOVERY,
-            w.now + TEMP,
-            target,
-        ),
-    )
-    w.db.execute("DELETE FROM sessions WHERE uid=?", (target,))
-    w.db.execute(
-        "DELETE FROM failures WHERE subject=?",
-        (digest(login_name(p["login"], legacy=True)),),
+    replace_temporary(
+        w.db,
+        target,
+        p["login"],
+        temporary(w, p["login"]),
+        INVITED if p["temporary"] in (INVITED, ACTIVATING) else RECOVERY,
+        w.now + TEMP,
     )
     return target
 

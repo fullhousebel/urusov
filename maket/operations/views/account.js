@@ -362,7 +362,12 @@ function directory() {
                     ' · ' +
                     nameOf(j.uid) +
                     ' · ' +
-                    (j.action === 'invite' ? 'Создание пользователя' : safe(j.action)) +
+                    ({
+                      invite: 'Создание пользователя',
+                      lead_recovery_enrolled: 'Зарегистрирован резервный код руководителя',
+                      lead_recovery_issued: 'Выдан одноразовый доступ руководителю',
+                      password_recovered: 'Пароль восстановлен',
+                    }[j.action] || safe(j.action)) +
                     ' · ' +
                     nameOf(j.target) +
                     '<br>' +
