@@ -31,11 +31,14 @@ const panel = (content) => '<section class="panel">' + content + '</section>';
 const markets = ['Ozon', 'Wildberries'],
   roles = {
     lead: 'Руководитель',
-    owner: 'Владелец товара',
-    seller: 'Селлер',
+    owner: 'селлер',
+    seller: 'селлер',
     approve: 'Представитель фабрики',
     dispatch: 'Координатор отгрузок',
   };
+const roleLabel = (person) => ['seller', 'owner'].includes(person.role)
+  ? (person.flags?.includes('distribute') ? 'селлер Plus' : 'селлер')
+  : roles[person.role];
 let data = null,
   page = 'home',
   market = '',
