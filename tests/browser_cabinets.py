@@ -158,6 +158,8 @@ def walkthrough(origin, first, folder=None):
         click(a, "Подтвердить приёмку")
         a.locator("dialog").wait_for(state="hidden")
         click(a, "Остатки")
+        # The receipt list also contains this model until navigation completes.
+        a.get_by_role("heading", name="Остатки", exact=True).wait_for()
         a.locator("main .item").filter(has_text="Кеды Сити").first.wait_for()
         assert a.evaluate("data.positions[0].physical===60")
         assert a.evaluate("data.positions[0].owner===scope")
