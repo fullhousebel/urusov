@@ -38,6 +38,14 @@ def public_entry(browser, origin):
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
             width
         )
+        assert page.get_by_role("button", name="У меня есть кабинет", exact=True).count() == 1
+        assert page.get_by_role("button", name="Активировать кабинет", exact=True).count() == 1
+        assert not page.locator("[name=login]").count()
+        page.get_by_role("button", name="Активировать кабинет", exact=True).click()
+        page.get_by_role("textbox", name="Временный логин").wait_for()
+        assert page.get_by_role("button", name="Продолжить", exact=True).count() == 1
+        page.get_by_role("button", name="Назад", exact=True).click()
+        page.get_by_role("button", name="У меня есть кабинет", exact=True).click()
         assert page.get_by_role("button", name="Войти", exact=True).count() == 1
         assert page.locator(".entry-photo img").evaluate(
             "i=>i.decode().then(()=>i.naturalWidth>0)"
@@ -99,11 +107,12 @@ def run(origin, first):
                 page.locator(f'[name="{k}"]:visible').fill(str(v))
 
         def new_login(page, login, pwd, personal):
+            click(page, "Активировать кабинет")
             fill(page, login=login, password=pwd)
             page.locator(".secret-field button").click()
             assert page.locator("[name=password]").get_attribute("type") == "text"
             page.locator(".secret-field button").click()
-            click(page, "Войти")
+            click(page, "Продолжить")
             page.locator("dialog[open] [name=terms]").wait_for()
             assert not page.locator("[name=surname],#install-banner").count()
             assert page.locator("dialog").evaluate("d=>d.scrollWidth<=d.clientWidth")
@@ -137,6 +146,7 @@ def run(origin, first):
             assert page.locator("[name=Ozon]").count() == 0
             assert page.locator(".secret-field button").count() == 2
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert page.locator("[name=password]").get_attribute("pattern") == "[!-~]{6,128}"
             permanent = secrets.token_urlsafe(18)
             fill(
                 page,
@@ -206,6 +216,9 @@ def run(origin, first):
         check_marketplace_picker(b)
         click(b, "Профиль")
         b.get_by_text("Магазин1", exact=True).wait_for()
+        b.locator("main").get_by_text("ФИО", exact=True).wait_for()
+        assert "Проверка Участник" in b.locator("main").inner_text()
+        assert not b.locator("main summary").filter(has_text="Обращения").count()
         click(b, "Сменить логин")
         fill(b, currentPassword=seller_pass, login="Пользователь2")
         click(b, "Сохранить")
@@ -218,6 +231,7 @@ def run(origin, first):
         b.locator("dialog").wait_for(state="hidden")
         click(b, "Выйти из аккаунта")
         click(b, "Выйти")
+        click(b, "У меня есть кабинет")
         fill(b, login="ПОЛЬЗОВАТЕЛЬ2", password=new_pass)
         click(b, "Войти")
         choose_market(b)
@@ -252,8 +266,9 @@ def run(origin, first):
         assert a.locator("#issued-login").inner_text() == "Пользователь2"
         click(a, "Готово")
         b.reload()
+        click(b, "Активировать кабинет")
         fill(b, login="Пользователь2", password=reset)
-        click(b, "Войти")
+        click(b, "Продолжить")
         b.locator("[name=repeat]").wait_for()
         assert not b.locator("[name=surname]").count()
         recovered = secrets.token_urlsafe(16)

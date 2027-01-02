@@ -221,8 +221,8 @@ def personal_login(w, value):
 def personal_password(w, data):
     password = data["password"]
     check(
-        isinstance(password, str) and 6 <= len(password) <= 128,
-        "Пароль от 6 до 128 символов",
+        isinstance(password, str) and re.fullmatch(r"[!-~]{6,128}", password) is not None,
+        "Пароль: 6–128 знаков, только латинские буквы, цифры и спецсимволы без пробелов",
     )
     check(password == data["repeat"], "Пароли не совпадают")
     old = w.db.execute("SELECT password FROM users WHERE id=?", (w.me,)).fetchone()[0]

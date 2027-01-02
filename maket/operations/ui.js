@@ -179,6 +179,7 @@ async function send(path, args, node) {
   await refresh();
 }
 function signedOut() {
+  entryMode = '';
   data = null;
   scope = market = '';
   page = 'home';

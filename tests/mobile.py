@@ -32,6 +32,7 @@ def mobile(pw, browser, origin, password):
         assert "<em>" in page.locator("dialog .edition").first.inner_text()
         assert page.locator("dialog .edition em").count() == 0
         click("Закрыть")
+        click("У меня есть кабинет")
         page.fill("[name=login]", "chief01")
         page.fill("[name=password]", password)
         click("Войти")
@@ -158,18 +159,18 @@ def mobile(pw, browser, origin, password):
             page.check("[name=terms]")
             click("Подтвердить и продолжить")
             click("Профиль")
-            page.locator("summary").filter(has_text="Обращения").click()
-            page.fill("input[name=body]", "Незавершённый ввод")
+            click("Сменить логин")
+            page.fill("dialog input[name=login]", "Незавершённый ввод")
             page.route(
                 "**/api/build", lambda route: route.fulfill(json={"build": "changed"})
             )
             page.evaluate("checkBuild()")
             page.locator("#app-update").wait_for()
             page.on("dialog", lambda d: d.dismiss())
-            page.locator("#app-update").click()
+            page.locator("#app-update").evaluate("el=>el.click()")
             assert page.locator("#install-control").count() == 1
             assert (
-                page.locator("input[name=body]").input_value() == "Незавершённый ввод"
+                page.locator("dialog input[name=login]").input_value() == "Незавершённый ввод"
             )
             page.context.set_offline(True)
             page.reload()

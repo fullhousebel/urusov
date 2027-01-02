@@ -1,3 +1,4 @@
+let entryMode = '';
 function loginField(label, personal = false) {
   return input(
     'login',
@@ -20,13 +21,13 @@ function passwordField(key, label, newPassword = false) {
     field.focus();
   });
   return `<div class="live-field secret-field"><label for="${id}">${label}</label>
-    <div><input id="${id}" type="password" name="${key}" required autocomplete="${key === 'code' ? 'one-time-code' : newPassword ? 'new-password' : 'current-password'}" ${newPassword ? 'minlength="6"' : ''} autocapitalize="none" spellcheck="false" autocorrect="off">
+    <div><input id="${id}" type="password" name="${key}" required autocomplete="${key === 'code' ? 'one-time-code' : newPassword ? 'new-password' : 'current-password'}" ${newPassword ? 'minlength="6" maxlength="128" pattern="[!-~]{6,128}" title="6–128 знаков: латинские буквы, цифры и спецсимволы, без пробелов" aria-describedby="password-rules"' : ''} autocapitalize="none" spellcheck="false" autocorrect="off">
     <button type="button" aria-label="Показать пароль" aria-pressed="false" aria-controls="${id}" data-act="${toggle}">${icon('Eye', 20)}</button></div></div>`;
 }
 function passwordPair() {
   return (
-    passwordField('password', 'Новый пароль · от 6 символов', true) +
-    '<small>Для входа с любого устройства удобнее латинские буквы, цифры и символы: некоторые защищённые клавиатуры не поддерживают кириллицу.</small>' +
+    '<small id="password-rules">6–128 знаков: латинские буквы, цифры и спецсимволы. Без пробелов.</small>' +
+    passwordField('password', 'Новый пароль', true) +
     passwordField('repeat', 'Повтори пароль', true)
   );
 }
@@ -90,7 +91,15 @@ function entry() {
       '</section>' +
       '<div class="entry-access">' +
         '<section class="entry-form"><h2>Ваш кабинет</h2>' +
-          op('Войти', 'login', {}, loginField('Логин') + passwordField('password', 'Пароль'), (f) => f) +
+          (!entryMode
+            ? stack(cta(bind(() => { entryMode = 'existing'; render(); }), 'У меня есть кабинет', 'UserRound') +
+              cta(bind(() => { entryMode = 'activate'; render(); }), 'Активировать кабинет', null, 'light'))
+            : (entryMode === 'activate' ? '<h3>Активация нового кабинета</h3>' : '<h3>Вход в кабинет</h3>') +
+              op(entryMode === 'activate' ? 'Продолжить' : 'Войти', 'login', {},
+                loginField(entryMode === 'activate' ? 'Временный логин' : 'Логин') +
+                passwordField('password', entryMode === 'activate' ? 'Временный пароль' : 'Пароль'), (f) => f) +
+              (entryMode === 'activate' ? '<small>Данные для активации выдает руководитель.</small>' : '') +
+              btn('Назад', () => { entryMode = ''; render(); })) +
           '</section>' +
         '<section class="entry-help"><h2>Как помогает УРУСОВ</h2><p>Посмотрите, как устроена работа склада, без входа в кабинет.</p>' +
           action(bind(publicOverview), icon('Play', 18) + 'Посмотреть демо' + arrow, 'entry-overview') +
@@ -102,9 +111,8 @@ function entry() {
     loginField('Личный логин · от 6 символов', true) +
     '<small>Кириллица или латиница. Можно добавить цифры, точку, дефис или подчёркивание. Регистр важен только для пароля.</small>' +
     passwordPair() +
-    input('name', 'Имя', 'text', p.name, false, 'autocomplete="given-name"') +
     input('surname', 'Фамилия', 'text', p.surname, false, 'autocomplete="family-name"') +
-    input('phone', 'Телефон с кодом страны', 'tel', p.phone, false, 'autocomplete="tel"') +
+    input('name', 'Имя', 'text', p.name, false, 'autocomplete="given-name"') +
     input(
       'patronymic',
       'Отчество · необязательно',
@@ -113,6 +121,7 @@ function entry() {
       true,
       'autocomplete="additional-name"',
     ) +
+    input('phone', 'Телефон с кодом страны', 'tel', p.phone, false, 'autocomplete="tel"') +
     input('email', 'Email · необязательно', 'email', p.email, true, 'autocomplete="email"');
   return (
     '<main>' +
@@ -403,7 +412,7 @@ function profile() {
     stack(
       card(
         avatarControl() +
-          pair('Имя', safe(display(me()))) +
+          pair('ФИО', safe([me().profile.surname, me().profile.name, me().profile.patronymic].filter(Boolean).join(' ') || display(me()))) +
           pair('Роль', roleLabel(me())) +
           (['seller', 'owner'].includes(me().role)
             ? '<small>Свой товар, заявки, отправки, отчёты и расчёты за работу склада.' +
@@ -412,7 +421,6 @@ function profile() {
               (me().flags.includes('cost') ? ' Учёт стоимости товара.' : '') + '</small>'
             : '') +
           pair('Телефон', safe(me().profile.phone || '—')) +
-          (me().profile.patronymic ? pair('Отчество', safe(me().profile.patronymic)) : '') +
           (me().profile.email ? pair('Email', safe(me().profile.email)) : '') +
           (shopSummary(me()) ? pair('Магазины', safe(shopSummary(me()))) : ''),
       ) +
@@ -426,28 +434,6 @@ function profile() {
             (choices().length ? cta('go:hub', 'К выбору площадки') : '') +
             (!lead() ? card(sharing('stock') + sharing('free')) : '')
           : '') +
-        card(
-          details(
-            'Обращения',
-            list(
-              data.feedback,
-              (m) => '<p>' + nameOf(m.author) + ' · ' + dateTime(m.at) + '<br>' + safe(m.body) + '</p>',
-            ) +
-              op(
-                'Отправить',
-                'feedback',
-                {},
-                (lead()
-                  ? select(
-                      'target',
-                      'Ответить',
-                      opts(data.people.filter((p) => p.id !== me().id && p.enabled)),
-                    )
-                  : '') + input('body', 'Сообщение'),
-                (f) => f,
-              ),
-          ),
-        ) +
         (factory() ? cta('go:factory', 'Приём') : '') +
         logout() +
         details('Сеансы', op('Выйти на всех устройствах', 'revoke_sessions', {})) +

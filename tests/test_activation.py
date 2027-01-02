@@ -123,7 +123,7 @@ class Activation(Base):
         b, c = client(), client()
         self.post(b, "login", login=invite["login"], password=invite["temporary"])
         accept(b)
-        password = "Я* 5😀z"
+        password = "Ab*5-Testz"
         fields = profile("ЁжИк-А", password)
         for invalid in [
             dict(login="abcde"),
@@ -133,6 +133,9 @@ class Activation(Base):
             dict(phone=""),
             dict(email="not-an-email"),
             dict(password="12345", repeat="12345"),
+            dict(password="Яabc123", repeat="Яabc123"),
+            dict(password="abc 123", repeat="abc 123"),
+            dict(password="abc😀123", repeat="abc😀123"),
             dict(repeat=password.lower()),
             dict(shops={O: "Подмена"}),
             dict(role="lead"),
@@ -150,6 +153,10 @@ class Activation(Base):
         self.assertEqual(state["profile"]["email"], fields["email"])
         self.assertEqual(state["profile"]["patronymic"], fields["patronymic"])
         self.assertEqual(state["profile"]["phone"], "+70000000000")
+        # A previously saved Unicode password remains usable until the owner changes it.
+        password = "Я* 5😀z"
+        with transaction() as db:
+            db.execute("UPDATE users SET password=? WHERE id=?", (accounts.password_hash(password), invite["id"]))
         self.post(c, "login", 401, login="ёжик-а", password=password.lower())
         self.post(c, "login", login="ЁЖик-А", password=password)
         self.post(b, "credentials", 403, currentPassword="wrong!", login="Другой")
@@ -167,6 +174,7 @@ class Activation(Base):
         self.assertEqual(c.get("/api/state").status_code, 401)
         self.post(c, "login", 401, login="ЁЖИК-А", password=password)
         self.post(c, "login", login="Другой", password=password)
+        self.post(b, "credentials", 422, currentPassword=password, password="Новый123", repeat="Новый123")
         replacement = secrets.token_urlsafe(16)
         self.post(
             b,
@@ -191,6 +199,7 @@ class Activation(Base):
         self.post(
             c, "setup", 422, password=reset["temporary"], repeat=reset["temporary"]
         )
+        self.post(c, "setup", 422, password="Новый123", repeat="Новый123")
         fresh = secrets.token_urlsafe(18)
         self.post(c, "setup", password=fresh, repeat=fresh)
         recovered = c.get("/api/state").json()["me"]
