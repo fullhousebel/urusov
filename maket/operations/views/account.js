@@ -154,7 +154,7 @@ function shellHeader() {
     ? scope
       ? shop(scope)
       : 'Все магазины'
-    : safe(me().shops[market] || roles[me().role]);
+    : safe(me().shops[market] || roleLabel(me()));
   return (
     '<header class="work-head">' +
     mirrorNotice() +
@@ -199,7 +199,7 @@ function hub(destination = 'home') {
   );
 }
 const flags = {
-  distribute: 'Распределение своего товара',
+  distribute: 'селлер Plus — передача своего товара',
   cost: 'Учёт стоимости товара',
   demand: 'Динамика спроса',
 };
@@ -210,7 +210,7 @@ function createUser() {
       'Создать пользователя',
       'invite',
       {},
-      select('role', 'Роль', Object.entries(roles).slice(1)) +
+      select('role', 'Роль', Object.entries(roles).filter(([id]) => !['lead', 'owner'].includes(id)), 'seller') +
         '<fieldset class="stack"><legend>Доступ к магазинам</legend>' +
         markets
           .map(
@@ -283,7 +283,7 @@ function permissions(p) {
   sheet(
     safe(display(p)),
     pair('Логин', safe(p.login)) +
-      pair('Роль', roles[p.role]) +
+      pair('Роль', roleLabel(p)) +
       (shopSummary(p) ? pair('Магазины', safe(shopSummary(p))) : '') +
       pair('Телефон', safe(p.profile.phone || '—')) +
       op(
@@ -310,7 +310,7 @@ function permissions(p) {
 function directory() {
   const rows = data.people
     .map((p) => {
-      const label = safe(display(p)) + ' · ' + roles[p.role];
+      const label = safe(display(p)) + ' · ' + roleLabel(p);
       const detail =
         safe(shopSummary(p)) + (p.enabled === 0 ? ' · доступ закрыт' : p.temporary ? ' · ожидает входа' : '');
       if (lead() && p.id !== me().id)
@@ -404,7 +404,13 @@ function profile() {
       card(
         avatarControl() +
           pair('Имя', safe(display(me()))) +
-          pair('Права', roles[me().role]) +
+          pair('Роль', roleLabel(me())) +
+          (['seller', 'owner'].includes(me().role)
+            ? '<small>Свой товар, заявки, отправки, отчёты и расчёты за работу склада.' +
+              (me().flags.includes('distribute') ? ' Plus: передача своего товара другим селлерам.' : '') +
+              (me().flags.includes('demand') ? ' Динамика спроса.' : '') +
+              (me().flags.includes('cost') ? ' Учёт стоимости товара.' : '') + '</small>'
+            : '') +
           pair('Телефон', safe(me().profile.phone || '—')) +
           (me().profile.patronymic ? pair('Отчество', safe(me().profile.patronymic)) : '') +
           (me().profile.email ? pair('Email', safe(me().profile.email)) : '') +
