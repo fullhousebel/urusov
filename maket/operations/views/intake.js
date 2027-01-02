@@ -24,6 +24,23 @@ const intakeActions = {
   pickup: [['load', 'Транспорт загружен']],
   transit: [['receive', 'Подтвердить приёмку']],
 };
+const intakeEvents = {
+  approve: 'Заявка согласована',
+  clarify: 'Запрошено уточнение',
+  reject: 'Заявка отклонена',
+  revise: 'Данные уточнены',
+  agree: 'Изменения согласованы',
+  start: 'Взято в работу',
+  prepare: 'Готово к забору',
+  pickup: 'Забор назначен',
+  load: 'Транспорт загружен',
+  receive: 'Принято на склад',
+};
+function intakeEvent(e) {
+  const name = e.step === 'approve' && e.previous ? 'Предложены изменения' : intakeEvents[e.step];
+  const info = [dateTime(e.at), e.window, e.note].filter(Boolean).map(safe).join(' · ');
+  return '<div><b>' + (name || 'Изменение поставки') + '</b><small>' + info + '</small></div>';
+}
 function productFields(p = {}) {
   return (
     input('model', 'Модель', 'text', p.model) +
@@ -67,7 +84,7 @@ function intakeForm() {
       (scope
         ? pair('Владелец', safe(display(subject())))
         : lead()
-          ? select('owner', 'Владелец', opts(owners))
+          ? select('owner', 'Владелец', [['', 'Выбери селлера'], ...opts(owners)])
           : '') +
         input('date', 'Плановая дата', 'date', data.today) +
         select('approve', 'Согласование', roleOpts('approve'), '', true) +
@@ -118,9 +135,7 @@ function intakeDetail(b) {
             : ''),
       ),
     ) +
-      b.history
-        .map((e) => '<small>' + dateTime(e.at) + ' · ' + safe(e.note) + ' ' + safe(e.window) + '</small>')
-        .join('') +
+      b.history.map(intakeEvent).join('') +
       b.photos
         .map((key) => '<div class="live"><img src="/api/photo/' + key + '" alt="Фото приёмки"></div>')
         .join('') +

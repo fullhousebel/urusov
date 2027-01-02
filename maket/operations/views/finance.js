@@ -41,7 +41,12 @@ function tariffs() {
     'Применить скидку',
     'discount',
     { market },
-    select('shop', 'Магазин · ' + market, opts(shops())) +
+    select(
+      'shop',
+      'Селлер · ' + market,
+      scope ? opts(shops()) : [['', 'Выбери селлера'], ...opts(shops())],
+      scope,
+    ) +
       num('unit', 'Сборка · %', 0, 0) +
       num('box', 'Короб · %', 0, 0),
     (f) => ({ shop: f.shop, unit: +f.unit, box: +f.box }),

@@ -74,6 +74,9 @@ class Cabinets(Base):
             "advance", 403, key=batch, step="receive", actual=[16], scope=self.other
         )
         self.write("advance", key=batch, step="receive", actual=[16])
+        event = self.screen("factory")["history"][0]["history"][0]
+        self.assertNotIn("cabinet", event)
+        self.assertEqual(event["by"], self.lead)
         return self.screen("stock")["positions"][0]["id"]
 
     def activate(self):

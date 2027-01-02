@@ -31,7 +31,7 @@ function ask(p) {
       'request_goods',
       { market },
       (p ? itemName(p) + pair('Свободно', held) : productFields()) +
-        select('owner', 'Владелец', opts(owners)) +
+        select('owner', 'Владелец', [['', 'Выбери владельца'], ...opts(owners)]) +
         num('qty', 'Нужно шт') +
         (p ? '<output>После принятия полного количества</output>' : ''),
       (f) => ({
@@ -59,18 +59,17 @@ function offerFields(t, p) {
     ) +
       (t
         ? ''
-        : select(
-            'recipient',
-            'Получатель и площадка',
-            data.people
+        : select('recipient', 'Получатель и площадка', [
+            ['', 'Выбери получателя'],
+            ...sortedSellers(data.people)
               .filter((x) => x.id !== subject().id && x.enabled !== 0)
               .flatMap((x) =>
                 Object.entries(x.shops).map(([m, title]) => [
                   x.id + ':' + m,
-                  display(x) + ' · ' + m + ' · ' + title,
+                  [display(x), m, title].filter(Boolean).join(' · '),
                 ]),
               ),
-          )) +
+          ])) +
       num('qty', 'Предложить шт') +
       (feature('cost')
         ? input('cost', 'Цена за шт · ₽', 'text', '', true, 'pattern="[0-9]+([.,][0-9]{1,2})?"')
@@ -238,9 +237,9 @@ function transferCard(t) {
       ' · ' +
       nameOf(t.owner) +
       ' → ' +
-      shop(t.recipient, t.market) +
+      nameOf(t.recipient) +
       ' · ' +
-      t.market +
+      [t.market, who(t.recipient)?.shops[t.market]].filter(Boolean).map(safe).join(' · ') +
       '</small>' +
       pair('Запрошено / предложено / принято', [t.requested, t.offered, t.taken].join(' / ')) +
       (t.cost != null ? pair('Цена товара за шт', rub(t.cost)) : '') +

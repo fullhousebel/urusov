@@ -252,7 +252,9 @@ class Work:
 
     def save(self, op, key, nonce, fingerprint):
         if self.cabinet:
-            self.details["cabinet"] = self.cabinet
+            # Some actions also use their event as the audit payload. Do not
+            # add audit-only metadata to the shared warehouse history.
+            self.details = {**self.details, "cabinet": self.cabinet}
         changes = []
         for kind, group in self.cache.items():
             for ident, record in group.items():
