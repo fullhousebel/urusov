@@ -317,12 +317,14 @@ class Documents(Base):
         manifest = r.json()
         self.assertEqual(manifest["display"], "standalone")
         self.assertEqual({manifest[k] for k in ("start_url", "scope", "id")}, {base})
-        self.assertEqual(manifest["short_name"], "URUSOV")
+        self.assertEqual(manifest["name"], "ФФ УРУСОВ")
+        self.assertEqual(manifest["short_name"], "ФФ УРУСОВ")
         self.assertEqual(
             {(icon["sizes"], icon["purpose"]) for icon in manifest["icons"]},
             {("192x192", "any"), ("512x512", "any"), ("512x512", "maskable")},
         )
         html = c.get(base).text
+        self.assertIn('name="apple-mobile-web-app-title" content="ФФ УРУСОВ"', html)
         self.assertIn(
             'rel="apple-touch-icon" sizes="180x180" href="media/touch-180.png"', html
         )
