@@ -55,6 +55,12 @@ def public_entry(browser, origin):
         print(f"Public entry {width}x{height} OK", flush=True)
 
 
+def ui_assert(condition, name):
+    if not condition:
+        print(f"FAIL: test_{name} (tests.browser.Checks.test_{name})", flush=True)
+        raise AssertionError(name)
+
+
 def run(origin, first):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(
@@ -105,7 +111,7 @@ def run(origin, first):
             assert page.locator("dialog[open]").count() == 1
             assert page.locator("input:checked").count() == 0
             assert page.locator("input[type=checkbox]").count() == 3
-            assert page.locator("[name=terms]").evaluate("el=>getComputedStyle(el).appearance") == "none"
+            ui_assert(page.locator("[name=terms]").evaluate("el=>getComputedStyle(el).appearance") == "none", "agreement_checkbox_style")
             click(page, "Подтвердить и продолжить")
             assert not page.locator("[name=surname]").count()
             assert page.locator("dialog .decision").count() == 3
@@ -171,9 +177,9 @@ def run(origin, first):
         a.locator('[data-act="go:users"]').first.click()
         a.get_by_role("heading", name="Пользователи").wait_for()
         click(a, "Создать пользователя")
-        assert a.locator("[name=role] option[value=owner]").count() == 0
-        assert a.locator("[name=role]").input_value() == "seller"
-        assert a.locator("[name=useOzon]").evaluate("el=>getComputedStyle(el).appearance") == "none"
+        ui_assert(a.locator("[name=role] option[value=owner]").count() == 0, "no_duplicate_owner_role")
+        ui_assert(a.locator("[name=role]").input_value() == "seller", "seller_default")
+        ui_assert(a.locator("[name=useOzon]").evaluate("el=>getComputedStyle(el).appearance") == "none", "market_checkbox_style")
         a.select_option("[name=role]", "seller")
         for m in ["Ozon", "Wildberries"]:
             a.check(f"[name=use{m}]")
@@ -218,23 +224,27 @@ def run(origin, first):
         a.reload()
         choose_market(a)
         a.locator('[data-act="go:users"]').first.click()
-        a.locator("button.item").filter(has_text="селлер").first.click()
-        assert not a.locator("[name=distribute]").is_checked()
-        a.check("[name=distribute]")
-        click(a, "Сохранить права")
-        a.locator("dialog").wait_for(state="hidden")
-        a.locator("button.item").filter(has_text="селлер Plus").first.wait_for()
-        b.reload()
-        choose_market(b)
-        click(b, "Профиль")
-        b.get_by_text("селлер Plus", exact=True).wait_for()
-        assert "передача своего товара другим селлерам" in b.locator("main").inner_text()
-        a.locator("button.item").filter(has_text="селлер Plus").first.click()
-        a.uncheck("[name=distribute]")
-        click(a, "Сохранить права")
-        a.locator("dialog").wait_for(state="hidden")
-        assert not a.locator("button.item").filter(has_text="селлер Plus").count()
-        a.locator("button.item").filter(has_text="селлер").first.click()
+        try:
+            a.locator("button.item").filter(has_text="селлер").first.click()
+            ui_assert(not a.locator("[name=distribute]").is_checked(), "seller_has_no_plus_by_default")
+            a.check("[name=distribute]")
+            click(a, "Сохранить права")
+            a.locator("dialog").wait_for(state="hidden")
+            a.locator("button.item").filter(has_text="селлер Plus").first.wait_for()
+            b.reload()
+            choose_market(b)
+            click(b, "Профиль")
+            b.get_by_text("селлер Plus", exact=True).wait_for()
+            ui_assert("передача своего товара другим селлерам" in b.locator("main").inner_text(), "plus_profile_description")
+            a.locator("button.item").filter(has_text="селлер Plus").first.click()
+            a.uncheck("[name=distribute]")
+            click(a, "Сохранить права")
+            a.locator("dialog").wait_for(state="hidden")
+            ui_assert(not a.locator("button.item").filter(has_text="селлер Plus").count(), "seller_plus_revocation")
+            a.locator("button.item").filter(has_text="селлер").first.click()
+        except Exception:
+            print("FAIL: test_plus_account_flow (tests.browser.Checks.test_plus_account_flow)", flush=True)
+            raise
         a.locator("dialog summary").filter(has_text="сбросить пароль").click()
         click(a, "Выдать одноразовый пароль")
         reset = a.locator("#issued-password").inner_text()
