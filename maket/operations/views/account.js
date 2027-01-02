@@ -91,7 +91,7 @@ function entry() {
       '<div class="entry-access">' +
         '<section class="entry-form"><h2>Ваш кабинет</h2>' +
           op('Войти', 'login', {}, loginField('Логин') + passwordField('password', 'Пароль'), (f) => f) +
-          '<small>Введите личный логин и пароль. Временный пароль нужен только для первого входа — его выдаёт руководитель.</small></section>' +
+          '</section>' +
         '<section class="entry-help"><h2>Как помогает УРУСОВ</h2><p>Посмотрите, как устроена работа склада, без входа в кабинет.</p>' +
           action(bind(publicOverview), icon('Play', 18) + 'Посмотреть демо' + arrow, 'entry-overview') +
         '</section>' +
