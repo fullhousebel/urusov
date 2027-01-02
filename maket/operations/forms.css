@@ -80,10 +80,50 @@ form .cta {
   color: var(--ink);
   border-color: var(--line);
 }
+/* Consistent native, keyboard-accessible checkbox on every marketplace and iOS. */
 .live input[type='checkbox'],
 .sheet-body input[type='checkbox'] {
-  width: 20px;
-  height: 20px;
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  flex: 0 0 24px;
+  margin: 0;
+  padding: 0;
+  background: var(--recess);
+  border: 1.5px solid var(--light);
+  border-radius: 7px;
+  cursor: pointer;
+  display: inline-grid;
+  place-content: center;
+  vertical-align: middle;
+}
+.live input[type='checkbox']:checked,
+.sheet-body input[type='checkbox']:checked {
+  background: var(--brand);
+  border-color: var(--brand);
+}
+.live input[type='checkbox']:checked::before,
+.sheet-body input[type='checkbox']:checked::before {
+  content: '';
+  width: 7px;
+  height: 12px;
+  border: solid #fff;
+  border-width: 0 2.5px 2.5px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+.live input[type='checkbox']:focus-visible,
+.sheet-body input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--light);
+  outline-offset: 3px;
+}
+.live input[type='checkbox']:disabled,
+.sheet-body input[type='checkbox']:disabled {
+  opacity: .55;
+  cursor: not-allowed;
 }
 .edition {
   white-space: pre-wrap;
