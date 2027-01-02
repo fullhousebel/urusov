@@ -17,6 +17,7 @@ function passwordField(key, label, newPassword = false) {
     field.type = reveal ? 'text' : 'password';
     button.setAttribute('aria-pressed', String(reveal));
     button.setAttribute('aria-label', reveal ? 'Скрыть пароль' : 'Показать пароль');
+    field.focus();
   });
   return `<div class="live-field secret-field"><label for="${id}">${label}</label>
     <div><input id="${id}" type="password" name="${key}" required autocomplete="${key === 'code' ? 'one-time-code' : newPassword ? 'new-password' : 'current-password'}" ${newPassword ? 'minlength="6"' : ''} autocapitalize="none" spellcheck="false" autocorrect="off">
@@ -25,6 +26,7 @@ function passwordField(key, label, newPassword = false) {
 function passwordPair() {
   return (
     passwordField('password', 'Новый пароль · от 6 символов', true) +
+    '<small>Для входа с любого устройства удобнее латинские буквы, цифры и символы: некоторые защищённые клавиатуры не поддерживают кириллицу.</small>' +
     passwordField('repeat', 'Повтори пароль', true)
   );
 }
@@ -89,7 +91,7 @@ function entry() {
       '<div class="entry-access">' +
         '<section class="entry-form"><h2>Ваш кабинет</h2>' +
           op('Войти', 'login', {}, loginField('Логин') + passwordField('password', 'Пароль'), (f) => f) +
-          '<small>Первый логин и временный пароль выдаёт руководитель.</small></section>' +
+          '<small>Введите личный логин и пароль. Временный пароль нужен только для первого входа — его выдаёт руководитель.</small></section>' +
         '<section class="entry-help"><h2>Как помогает УРУСОВ</h2><p>Посмотрите, как устроена работа склада, без входа в кабинет.</p>' +
           action(bind(publicOverview), icon('Play', 18) + 'Посмотреть демо' + arrow, 'entry-overview') +
         '</section>' +
