@@ -513,5 +513,17 @@ def audit(origin, _first):
 if __name__ == "__main__":
     from tests.browser_cabinets import walkthrough
 
-    main(walkthrough)
-    main(audit)
+    # Static diagnostic identifiers only: never print fixture values or exception text.
+    import traceback
+
+    for check, label in ((walkthrough, "cabinets"), (audit, "roles")):
+        try:
+            main(check)
+        except Exception as exc:
+            for entry in traceback.extract_tb(exc.__traceback__):
+                name = os.path.basename(entry.filename)
+                if name in {"browser_cabinets.py", "browser_audit.py", "browser.py",
+                            "browser_mirror.py", "navigation.py"}:
+                    test = f"test_{label}_{name.removesuffix('.py')}_line_{entry.lineno}"
+                    print(f"FAIL: {test} (tests.browser_audit.Audit.{test})", flush=True)
+            raise
