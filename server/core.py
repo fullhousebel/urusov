@@ -192,6 +192,8 @@ class Work:
         self.role = self.u["role"]
         self.lead = self.role == "lead"
         self.trader = self.role in TRADERS
+        # me is always the authenticated actor, even for delegated operations.
+        self.cabinet = ""
         self.cache = {}
         self.original = {}
         self.details = {}
@@ -201,9 +203,25 @@ class Work:
         require(p and p["enabled"] and (not roles or p["role"] in roles))
         return p
 
+    def select_cabinet(self, key, market=""):
+        require(self.lead)
+        seller = self.member(key, TRADERS)
+        require(not market or market in seller["shops"])
+        self.cabinet = key
+
+    @property
+    def subject(self):
+        return self.cabinet or self.me
+
+    def includes(self, *parties):
+        return not self.cabinet or self.cabinet in parties
+
     def shop(self, key, market):
         p = self.member(key, TRADERS)
-        require(market in p["shops"] and not p["temporary"])
+        require(market in p["shops"])
+        # A service checks its own binding. A seller must not address an
+        # unpublished account by guessing its ID, even in a private room.
+        require(self.lead or key == self.me or not p["temporary"])
 
     def feature(self, flag):
         return self.trader and flag in self.u["flags"]
@@ -233,6 +251,8 @@ class Work:
         return key
 
     def save(self, op, key, nonce, fingerprint):
+        if self.cabinet:
+            self.details["cabinet"] = self.cabinet
         changes = []
         for kind, group in self.cache.items():
             for ident, record in group.items():

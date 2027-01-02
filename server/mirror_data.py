@@ -83,6 +83,7 @@ FIELDS = {
         ITEM,
         owner="id",
         recipient="id",
+        authorizedBy="id",
         market=MARKET,
         requested=int,
         offered=int,

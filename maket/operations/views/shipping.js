@@ -7,7 +7,7 @@ const stages = {
   cancelled: 'Отменена',
 };
 function newSupply() {
-  const id = me().id;
+  const id = subject().id;
   const rows = data.positions.filter((p) => p.holder === id && p.free + alloc(p).held);
   if (!rows.length) return sheet('Пока нет товара', cta('go:stock', 'К остаткам'));
   sheet(
@@ -143,7 +143,7 @@ function shipments(mode) {
           ),
         )
       : '';
-  const create = !lead() && market && fbo ? btn('Новая заявка', newSupply) : '';
+  const create = (!lead() || scope) && market && fbo ? btn('Новая заявка', newSupply) : '';
   return (
     title(fbo ? 'Поставки ФБО' : 'Заказы ФБС') +
     stack(
@@ -195,21 +195,20 @@ function returnsScreen() {
     title('Возвраты') +
     stack(
       forms +
-        historyList(
-          (r) =>
-            card(
-              pair(itemName(r), r.qty + ' шт') +
-                shop(r.shop, r.market) +
-                ' · ' +
-                r.market +
-                ' · ' +
-                (r.mode === 'fbo' ? 'ФБО' : 'ФБС') +
-                '<small>' +
-                dateTime(r.at) +
-                ' · ' +
-                safe(r.reference) +
-                '</small>',
-            ),
+        historyList((r) =>
+          card(
+            pair(itemName(r), r.qty + ' шт') +
+              shop(r.shop, r.market) +
+              ' · ' +
+              r.market +
+              ' · ' +
+              (r.mode === 'fbo' ? 'ФБО' : 'ФБС') +
+              '<small>' +
+              dateTime(r.at) +
+              ' · ' +
+              safe(r.reference) +
+              '</small>',
+          ),
         ),
     )
   );

@@ -156,7 +156,33 @@ def body(raw):
 def command(w, op, args, nonce):
     require(op in ACTIONS)
     check(re.fullmatch(r"[a-zA-Z0-9_-]{20,80}", nonce) and "w" not in args)
-    fingerprint = auth.digest(dump([op, args]))
+    if w.cabinet:
+        require(
+            op
+            in {
+                "intake",
+                "advance",
+                "request_goods",
+                "offer",
+                "decide",
+                "recall",
+                "give_back",
+                "allocate",
+                "shipment",
+                "progress",
+                "returned",
+                "discount",
+                "tariff",
+                "payment",
+                "confirm",
+                "post",
+                "cabinet_settings",
+                "preview_fbs_price",
+                "apply_fbs_price",
+                "size_group",
+            }
+        )
+    fingerprint = auth.digest(dump([op, args, w.cabinet] if w.cabinet else [op, args]))
     old = w.db.execute(
         "SELECT fingerprint FROM journal WHERE uid=? AND nonce=?", (w.me, nonce)
     ).fetchone()
@@ -236,15 +262,26 @@ def process(request, op, raw, secure):
             if not key:
                 return JSONResponse(
                     {
-                        "error": "Проверь одноразовый код и его срок"
-                        if mirror
-                        else "Проверь логин, пароль и срок действия временных данных"
+                        "error": (
+                            "Проверь одноразовый код и его срок"
+                            if mirror
+                            else "Проверь логин, пароль и срок действия временных данных"
+                        )
                     },
                     401,
                 )
             db.execute("DELETE FROM sessions WHERE digest=?", (auth.digest(token),))
             return signed(key)
         w = auth.current(db, token, now)
+        # A tab can outlive a session change in another tab. Never submit its
+        # stale form under a different actor, even if both users have access.
+        actor = request.headers.get("x-urusov-actor")
+        if actor:
+            conflict(actor == w.me, "Аккаунт изменился. Обнови страницу")
+        cabinet = request.headers.get("x-urusov-shop", "")
+        if cabinet and op != "state":
+            w.select_cabinet(cabinet)
+            require(op in ACTIONS or photo or op == "market-clock")
         if mirror:
             require(
                 w.lead and w.me == info["lead"] and not auth.setup_needed(w),
@@ -254,7 +291,7 @@ def process(request, op, raw, secure):
             if op == "state":
                 conflict(current_build, "Снимок обновлён. Перезагрузи страницу")
             require(
-                op not in ("invite", "reset", "access", "setup"),
+                op not in ("invite", "reset", "access", "setup", "cabinet_settings"),
                 "Управление доступом в зеркале закрыто",
             )
         if write and op == "logout":
@@ -284,9 +321,11 @@ def process(request, op, raw, secure):
                         me=dict(
                             id=w.me,
                             login=w.u["login"],
-                            profile=w.u["profile"]
-                            if w.u["temporary"] == auth.ACTIVATING
-                            else {},
+                            profile=(
+                                w.u["profile"]
+                                if w.u["temporary"] == auth.ACTIVATING
+                                else {}
+                            ),
                         ),
                     )
                 )
@@ -357,6 +396,7 @@ def process(request, op, raw, secure):
             if write:
                 require(w.lead)
                 batch = w.get("batch", ident)
+                require(w.includes(batch["owner"]))
                 conflict(
                     batch["state"] == "transit" and len(batch["photos"]) < 8,
                     "Прикрепи до 8 фотографий до подтверждения",

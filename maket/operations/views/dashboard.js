@@ -1,16 +1,20 @@
 function nav() {
-  if (factory()) return '';
-  const links = [
-    ['home', 'House', 'Главная'],
-    ['factory', 'Truck', 'Приём'],
-    ['stock', 'Boxes', 'Остатки'],
-    ['jobs', 'Warehouse', 'ФБО'],
-    ['chats', 'MessagesSquare', 'Чаты'],
-  ];
+  const links = factory()
+    ? [['factory', 'Truck', 'Приём']]
+    : [
+        ['home', 'House', 'Главная'],
+        ['factory', 'Truck', 'Приём'],
+        ['stock', 'Boxes', 'Остатки'],
+        ['jobs', 'Warehouse', 'ФБО'],
+        ['chats', 'MessagesSquare', 'Чаты'],
+      ];
+  links.push(['profile', 'UserRound', 'Профиль']);
   const active =
     { requests: 'stock', returns: 'stock', orders: 'home', money: 'home', report: 'stock' }[page] || page;
   return (
-    '<nav aria-label="Основные разделы">' +
+    '<nav class="' +
+    (factory() ? 'short-nav' : 'desk-nav') +
+    '" aria-label="Основные разделы">' +
     links
       .map(
         ([key, symbol, label]) =>
@@ -259,7 +263,7 @@ function home() {
     'go:money',
     tile('HandCoins') +
       '<span class="finance-label"><b>' +
-      (lead() ? 'К получению' : 'К оплате') +
+      (lead() && !scope ? 'К получению' : 'К оплате') +
       '</b><small>' +
       (money.some((s) => s.closingPending) ? 'Итог неполный' : 'За услуги склада') +
       '</small></span><strong>' +
@@ -274,19 +278,19 @@ function home() {
     (market ? photo + moneyCard : '') +
     '<div class="work-stack">' +
     panel(
-      row(
-        'go:stock',
-        'Boxes',
-        'Свободный остаток на складе',
-        fmt(data.free) + ' шт · На обе площадки',
-      ) +
+      row('go:stock', 'Boxes', 'Свободный остаток на складе', fmt(data.free) + ' шт · Все площадки') +
         row('go:requests', 'Package', 'Запросы и передачи', 'Ожидают ответа · ' + data.awaiting) +
         returnsLink() +
-        row('go:users', 'Users', 'Пользователи', lead() ? 'Магазины и разрешения' : 'Коллеги'),
+        row(
+          'go:users',
+          'Users',
+          lead() ? 'Селлеры' : 'Пользователи',
+          lead() ? 'Кабинеты и доступ' : 'Коллеги',
+        ),
     ) +
-    (lead()
+    (lead() && !scope
       ? details(
-          'Весь склад · все магазины',
+          'Итоги склада',
           card(
             pair('Активные кабинеты', data.users) + pair('ФБС и ФБО за всё время', fmt(data.shipped) + ' шт'),
           ),

@@ -36,7 +36,7 @@ def market_status(w, *, clock=False):
         for u in w.people.values()
         if u["role"] in TRADERS
         and u["enabled"]
-        and not u["temporary"]
+        and w.includes(u["id"])
         and (w.lead or w.me == u["id"])
         for m in u["shops"]
     }
@@ -55,7 +55,7 @@ def market_status(w, *, clock=False):
                 """SELECT json_remove(data,'$.problems') FROM records
                WHERE kind='market_coverage' AND (? OR json_extract(data,'$.scope.shop')=?)
                ORDER BY rowid""",
-                (w.lead, w.me),
+                (w.lead and not w.cabinet, w.subject),
             )
         )
     else:

@@ -27,7 +27,7 @@ def allocate(
     verified: bool,
 ):
     p = own(w, position)
-    w.shop(w.me, market)
+    w.shop(w.subject, market)
     a = allocation(w, position, market)
     conflict(a[bucket] == previous)
     if bucket == "listed":
@@ -55,7 +55,7 @@ def shipment(
     destination: Text | None = None,
     ref: Text | None = None,
 ):
-    require(w.me == shop)
+    require(w.subject == shop)
     check(ref is None, "Номер заявки присвоит склад")
     w.shop(shop, market)
     check(len(set(x.position for x in lines)) == len(lines))
@@ -119,6 +119,7 @@ def progress(
     relist: bool = False,
 ):
     j = w.get("job", key)
+    require(w.includes(j["shop"]))
     require(w.lead or (j["mode"] == "fbo" and j["shop"] == w.me))
     fbo = j["mode"] == "fbo"
     conflict(
@@ -140,7 +141,7 @@ def progress(
             j.update(state="cancelled", cancelled=w.now)
         j["cancellation"] = False
     elif step == "request_cancel":
-        require(fbo and j["shop"] == w.me)
+        require(fbo and j["shop"] == w.subject)
         j["cancellation"] = True
     elif step == "cancel":
         require(not fbo)
@@ -171,6 +172,7 @@ def progress(
 def returned(w: Work, key: Id, index: Count, qty: Qty, reference: Text, usable: bool):
     require(w.lead)
     j = w.get("job", key)
+    require(w.includes(j["shop"]))
     conflict(j["state"] == "sent" and index < len(j["lines"]))
     check(usable, "Повреждённое и неопознанное требует отдельной сверки")
     line = j["lines"][index]

@@ -17,7 +17,7 @@ const amounts = (p) =>
   (p.overreserved ? pair('Резерв превышает остаток', p.overreserved) : '');
 const sameItem = (p, q) => p.sku === q.sku && p.size === q.size && p.model === q.model;
 function ask(p) {
-  const owners = data.people.filter((x) => ['owner', 'seller'].includes(x.role) && x.id !== me().id);
+  const owners = data.people.filter((x) => ['owner', 'seller'].includes(x.role) && x.id !== subject().id);
   const held = p
     ? sum(
         data.positions.filter((x) => sameItem(x, p)),
@@ -46,7 +46,7 @@ function ask(p) {
       (el('dialog output').textContent = 'Если примешь всё · ' + (held + Number(e.target.value)) + ' шт');
 }
 function offerFields(t, p) {
-  const rows = p ? [p] : data.positions.filter((x) => x.owner === me().id && sameItem(x, t) && x.free);
+  const rows = p ? [p] : data.positions.filter((x) => x.owner === subject().id && sameItem(x, t) && x.free);
   if (!rows.length) return '<small>Нет свободных партий</small>';
   return op(
     'Предложить',
@@ -63,7 +63,7 @@ function offerFields(t, p) {
             'recipient',
             'Получатель и площадка',
             data.people
-              .filter((x) => x.id !== me().id)
+              .filter((x) => x.id !== subject().id && x.enabled !== 0)
               .flatMap((x) =>
                 Object.entries(x.shops).map(([m, title]) => [
                   x.id + ':' + m,
@@ -120,6 +120,19 @@ function positionDetail(p) {
       ? group(market) +
         pair('Карточка', statuses[a.status]) +
         (a.mismatch ? '<small>Расхождение · на площадке ' + a.reported + ' шт. Нужна сверка.</small>' : '') +
+        (scope
+          ? details(
+              'На продаже · ' + a.listed,
+              op(
+                'Сохранить',
+                'allocate',
+                { position: p.id, market, bucket: 'listed', previous: a.listed },
+                num('qty', 'Количество на продаже', a.listed, 0) +
+                  tick('verified', 'Продажи и резервы сверены', false, true),
+                (f) => ({ qty: +f.qty, verified: !!f.verified }),
+              ),
+            )
+          : '') +
         allocation('held', 'Отложить или освободить ФБО · ' + a.held) +
         btn('Запросить товар', () => ask(p))
       : '') +
@@ -134,7 +147,7 @@ function positionDetail(p) {
     pair('Владелец', nameOf(p.owner)) +
       pair('Держатель', nameOf(p.holder)) +
       amounts(p) +
-      (lead() ? '' : controls),
+      (lead() && !scope ? '' : controls),
   );
 }
 function stockScreen() {
@@ -147,7 +160,7 @@ function stockScreen() {
           row('go:report', 'ClipboardList', 'Мои партии', 'Движение товара') +
           returnsLink(),
       ) +
-        (!lead() && market ? btn('Запросить товар', () => ask()) : '') +
+        ((!lead() || scope) && market ? btn('Запросить товар', () => ask()) : '') +
         list(rows, (p) =>
           panel(
             row(
@@ -175,8 +188,8 @@ const states = {
   cancelled: 'Отменено',
 };
 function transferCard(t) {
-  const sender = t.owner === me().id,
-    recipient = t.recipient === me().id;
+  const sender = t.owner === subject().id,
+    recipient = t.recipient === subject().id;
   const decision = (decision, label) => op(label, 'decide', { key: t.id, decision });
   const relevant = data.positions.filter((p) => sameItem(p, t));
   const status = relevant.length === 1 ? alloc(relevant[0]).status : 'unknown';
@@ -241,8 +254,7 @@ function transfers() {
       list(data.transfers.slice().reverse(), transferCard) +
         details(
           'Отменённые и отклонённые',
-          historyList(transferCard) +
-            (lead() ? '' : op('Очистить отменённые', 'clear_closed', {})),
+          historyList(transferCard) + (lead() ? '' : op('Очистить отменённые', 'clear_closed', {})),
         ),
     )
   );

@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from hashlib import sha256
 
 from . import shipments
-from .accounts import room_allowed, setup_needed, shared
+from .accounts import revision, room_allowed, setup_needed, shared
 from .core import (
     FACTORY,
     MARKETS,
@@ -30,12 +30,12 @@ from .stock import StockIndex, balance, intake_allowed, item
 @action
 def size_group(w: Work, position: Id, name: Text | None):
     p = w.get("position", position)
-    require(w.trader and w.me == p["owner"])
+    require((w.trader or w.cabinet) and w.subject == p["owner"])
     for g in w.of("group").values():
-        if g["owner"] == w.me and item(g) == item(p):
+        if g["owner"] == w.subject and item(g) == item(p):
             g["name"] = name
             return g["id"]
-    return w.new("group", owner=w.me, name=name, **item(p))
+    return w.new("group", owner=w.subject, name=name, **item(p))
 
 
 def catalogue(w):
@@ -46,17 +46,21 @@ def catalogue(w):
         ):
             bindings[uid][market] = seller
     for p in w.people.values():
-        if w.lead:
+        if w.lead and w.includes(p["id"]):
             yield dict(
-                {k: v for k, v in p.items() if k != "consent"},
+                revision=revision(p, bindings[p["id"]]),
+                **{k: v for k, v in p.items() if k != "consent"},
                 storeIds=bindings[p["id"]],
             )
-        elif p["enabled"] and not p["temporary"]:
+        elif p["enabled"] and (not p["temporary"] or w.lead):
             yield dict(
                 id=p["id"],
                 role=p["role"],
                 name=p["profile"].get("name", ""),
                 surname=p["profile"].get("surname", ""),
+                **(
+                    {"patronymic": p["profile"].get("patronymic", "")} if w.lead else {}
+                ),
                 shops=p["shops"],
             )
 
@@ -64,7 +68,7 @@ def catalogue(w):
 def positions(w, *, free_only=False):
     index = StockIndex(w)
     for p in w.of("position").values():
-        if w.lead or w.me == p["holder"]:
+        if (w.lead and w.includes(p["holder"])) or w.me == p["holder"]:
             buckets = balance(w, p, display=True, index=index)
             if free_only:
                 yield p["holder"], buckets["free"]
@@ -76,9 +80,11 @@ def positions(w, *, free_only=False):
                 allocations=[
                     dict(
                         a,
-                        status=a.get("status", "unknown")
-                        if w.now - a.get("checked", 0) < 900
-                        else "unknown",
+                        status=(
+                            a.get("status", "unknown")
+                            if w.now - a.get("checked", 0) < 900
+                            else "unknown"
+                        ),
                         mismatch="reported" in a and a["reported"] != a["listed"],
                     )
                     for a in alloc
@@ -117,12 +123,18 @@ def back_totals(w):
 
 def visible_transfers(w):
     for t in w.of("transfer").values():
-        if (w.lead or w.me in (t["owner"], t["recipient"])) and w.me not in t["hidden"]:
+        if (
+            (w.lead and not w.cabinet) or w.subject in (t["owner"], t["recipient"])
+        ) and w.subject not in t["hidden"]:
             yield t
 
 
 def transfer_row(w, t, back):
-    row = {k: v for k, v in t.items() if k not in ("hidden", "cost", "source")}
+    row = {
+        k: v
+        for k, v in t.items()
+        if k not in ("hidden", "cost", "source", "authorizedBy")
+    }
     if t["owner"] == w.me and w.feature("cost"):
         row["cost"] = t.get("cost")
     if t["state"] == "accepted":
@@ -142,7 +154,7 @@ def owner_report(w, back):
         for g in w.of("group").values()
     }
     for p in w.of("position").values():
-        if not (w.lead or p["owner"] == w.me):
+        if not ((w.lead and w.includes(p["owner"])) or p["owner"] == w.me):
             continue
         key = p["id"]
         events = [
@@ -273,6 +285,8 @@ def visible_jobs(w, problems):
     }
     jobs = []
     for j in w.of("job").values():
+        if not w.includes(j["shop"]):
+            continue
         if w.lead:
             jobs.append(dict(j, sourceReview=True) if j["id"] in changed else j)
         elif shipments.visible(w, j["shop"], j["market"]):
@@ -313,9 +327,9 @@ def fbs_reviews(w, problems):
                     ["changed" if issue == "changed" else "unverified"] if issue else []
                 ),
                 candidates=r.get("candidates", []),
-                pricing=pricing_review(w, r)
-                if "tariff" in r.get("issues", [])
-                else None,
+                pricing=(
+                    pricing_review(w, r) if "tariff" in r.get("issues", []) else None
+                ),
                 cancelled=bool(r.get("cancelSeen")),
             )
         )
@@ -333,7 +347,7 @@ def access_directory(w, data):
             journal=[
                 dict(r)
                 for r in w.db.execute(
-                    "SELECT uid,stamp,action,target,details FROM journal WHERE action IN ('invite','access','share','reset','revoke_sessions','lead_recovery_enrolled','lead_recovery_issued','password_recovered','login_changed','password_changed','setup') ORDER BY seq DESC LIMIT 200"
+                    "SELECT uid,stamp,action,target,details FROM journal WHERE action IN ('invite','access','cabinet_settings','share','reset','revoke_sessions','lead_recovery_enrolled','lead_recovery_issued','password_recovered','login_changed','password_changed','setup') ORDER BY seq DESC LIMIT 200"
                 )
             ],
         )
@@ -429,7 +443,7 @@ def inventory(w, data, cursor):
     if (
         not screen
         or screen in ("stock", "requests")
-        or (screen == "jobs" and not w.lead)
+        or (screen == "jobs" and (not w.lead or w.cabinet))
     ):
         data["positions"] = list(positions(w))
     if screen in ("home", "fbs"):
@@ -453,7 +467,7 @@ def inventory(w, data, cursor):
         rows = (
             t
             for t in visible_transfers(w)
-            if (not market or t["market"] == market or t["owner"] == w.me)
+            if (not market or t["market"] == market or t["owner"] == w.subject)
             and (not scope or scope in (t["owner"], t["recipient"]))
         )
         if screen != "requests":
@@ -521,7 +535,7 @@ def operations(w, data, selected, cursor, problems):
         returns = [
             r
             for r in w.of("return").values()
-            if w.lead or w.me in (r["owner"], r["shop"])
+            if (w.lead and not w.cabinet) or w.subject in (r["owner"], r["shop"])
         ]
         if full:
             data["returns"] = returns
@@ -532,7 +546,7 @@ def operations(w, data, selected, cursor, problems):
                 [
                     r
                     for r in reversed(returns)
-                    if not market or selected(r) or r["owner"] == w.me
+                    if not market or selected(r) or r["owner"] == w.subject
                 ],
                 cursor,
             )
@@ -550,7 +564,7 @@ def financial_summary(w, data, selected, cursor, legacy):
     screen = data.get("screen")
     full = not screen
     rows = shipments.report(w)
-    if w.lead and screen != "money":
+    if w.lead and not w.cabinet and screen != "money":
         data.update(
             users=sum(
                 1 for p in w.people.values() if p["enabled"] and not p["temporary"]
@@ -580,10 +594,20 @@ def financial_summary(w, data, selected, cursor, legacy):
             data["shipments"] = rows
         if w.lead:
             data.update(
-                rates=[r for r in w.of("rate").values() if r["active"]],
-                discounts=list(w.of("discount").values()),
-                calculations=list(w.of("calculation").values()),
-                priceDecisions=list(w.of("price_decision").values()),
+                rates=[
+                    r
+                    for r in w.of("rate").values()
+                    if r["active"] and w.includes(r["scope"].get("shop"))
+                ],
+                discounts=[
+                    r for r in w.of("discount").values() if w.includes(r["shop"])
+                ],
+                calculations=[] if w.cabinet else list(w.of("calculation").values()),
+                priceDecisions=[
+                    r
+                    for r in w.of("price_decision").values()
+                    if w.includes(r["before"]["shop"])
+                ],
             )
 
 
@@ -601,6 +625,10 @@ def snapshot(w, *, legacy=False, screen="", market="", scope="", cursor=""):
     )
     if data["setup"]:
         return data
+    if scope:
+        require(screen and screen != "users")
+        w.select_cabinet(scope, market)
+        data["cabinet"] = next(p for p in catalogue(w) if p["id"] == scope)
     if not full:
         if w.role in FACTORY and screen != "profile":
             screen = "factory"
@@ -608,16 +636,6 @@ def snapshot(w, *, legacy=False, screen="", market="", scope="", cursor=""):
             screen, market, scope = "home", "", ""
         elif market and not w.lead and market not in w.u["shops"]:
             screen, market, scope = ("hub" if w.u["shops"] else "home"), "", ""
-        if scope:
-            require(w.lead)
-            person = w.people.get(scope)
-            if not (
-                person
-                and person["enabled"]
-                and not person["temporary"]
-                and market in person["shops"]
-            ):
-                scope = ""
         if screen == "orders":
             require(w.lead)
         data.update(screen=screen, market=market, scope=scope)
@@ -635,7 +653,7 @@ def snapshot(w, *, legacy=False, screen="", market="", scope="", cursor=""):
             history(
                 w, data, [b for b in reversed(batches) if b["state"] in closed], cursor
             )
-    if full or screen == "profile":
+    if full or (screen == "profile" and not scope):
         data["feedback"] = [
             f for f in w.of("feedback").values() if w.lead or w.me == f["target"]
         ]
@@ -644,13 +662,18 @@ def snapshot(w, *, legacy=False, screen="", market="", scope="", cursor=""):
     if screen == "hub":
         return data
     data["people"] = list(catalogue(w))
-    if full or screen == "profile":
+    if full or (screen == "profile" and not scope):
         data["grants"] = [g for g in w.of("grant").values() if g["owner"] == w.me]
     if full or screen == "users":
         access_directory(w, data)
     if full or screen == "chats":
         rooms = [r for r in w.of("room").values() if room_allowed(w, r)]
-        channels = set(MARKETS if w.lead else w.u["shops"]) | {r["id"] for r in rooms}
+        channels = set(
+            MARKETS if w.lead and not scope else w.people[w.subject]["shops"]
+        ) | {r["id"] for r in rooms}
+        if market:
+            rooms = [r for r in rooms if r["market"] == market]
+            channels &= {market, *(r["id"] for r in rooms)}
         data.update(
             rooms=rooms,
             messages=[m for m in w.of("message").values() if m["channel"] in channels],

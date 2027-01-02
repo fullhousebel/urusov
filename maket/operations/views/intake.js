@@ -64,13 +64,17 @@ function intakeForm() {
       'Заявить поставку',
       'intake',
       {},
-      (lead() ? select('owner', 'Владелец', opts(owners)) : '') +
+      (scope
+        ? pair('Владелец', safe(display(subject())))
+        : lead()
+          ? select('owner', 'Владелец', opts(owners))
+          : '') +
         input('date', 'Плановая дата', 'date', data.today) +
         select('approve', 'Согласование', roleOpts('approve'), '', true) +
         select('dispatch', 'Отправка', roleOpts('dispatch'), '', true) +
         repeat([{}]),
       (f, node) => ({
-        owner: f.owner || me().id,
+        owner: f.owner || subject().id,
         date: f.date,
         approve: f.approve || null,
         dispatch: f.dispatch || null,

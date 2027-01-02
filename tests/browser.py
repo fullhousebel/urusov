@@ -35,11 +35,17 @@ def public_entry(browser, origin):
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(origin)
         page.locator(".entry-public").wait_for()
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
-            width
+        assert page.evaluate(
+            "document.documentElement.scrollWidth <= innerWidth"
+        ), width
+        assert (
+            page.get_by_role("button", name="У меня есть кабинет", exact=True).count()
+            == 1
         )
-        assert page.get_by_role("button", name="У меня есть кабинет", exact=True).count() == 1
-        assert page.get_by_role("button", name="Активировать кабинет", exact=True).count() == 1
+        assert (
+            page.get_by_role("button", name="Активировать кабинет", exact=True).count()
+            == 1
+        )
         assert not page.locator("[name=login]").count()
         page.get_by_role("button", name="Активировать кабинет", exact=True).click()
         page.get_by_role("textbox", name="Временный логин").wait_for()
@@ -120,7 +126,13 @@ def run(origin, first):
             assert page.locator("dialog[open]").count() == 1
             assert page.locator("input:checked").count() == 0
             assert page.locator("input[type=checkbox]").count() == 3
-            ui_assert(page.locator("[name=terms]").evaluate("el=>getComputedStyle(el).appearance") == "none", "agreement_checkbox_style")
+            ui_assert(
+                page.locator("[name=terms]").evaluate(
+                    "el=>getComputedStyle(el).appearance"
+                )
+                == "none",
+                "agreement_checkbox_style",
+            )
             click(page, "Подтвердить и продолжить")
             assert not page.locator("[name=surname]").count()
             assert page.locator("dialog .decision").count() == 3
@@ -143,10 +155,16 @@ def run(origin, first):
                 page.check(f"[name={kind}]")
             click(page, "Подтвердить и продолжить")
             page.locator("[name=surname]").wait_for()
+            if personal == "Магазин1":
+                assert page.input_value("[name=phone]") == "+70000000000"
+                assert page.input_value("[name=surname]") == "Проверка"
             assert page.locator("[name=Ozon]").count() == 0
             assert page.locator(".secret-field button").count() == 2
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            assert page.locator("[name=password]").get_attribute("pattern") == "[!-~]{6,128}"
+            assert (
+                page.locator("[name=password]").get_attribute("pattern")
+                == "[!-~]{6,128}"
+            )
             permanent = secrets.token_urlsafe(18)
             fill(
                 page,
@@ -185,15 +203,30 @@ def run(origin, first):
         permanent = new_login(a, "issued-chief", first, "chief01")
         check_marketplace_picker(a)
         a.locator('[data-act="go:users"]').first.click()
-        a.get_by_role("heading", name="Пользователи").wait_for()
+        a.get_by_role("heading", name="Селлеры").wait_for()
         click(a, "Создать пользователя")
-        ui_assert(a.locator("[name=role] option[value=owner]").count() == 0, "no_duplicate_owner_role")
+        ui_assert(
+            a.locator("[name=role] option[value=owner]").count() == 0,
+            "no_duplicate_owner_role",
+        )
         ui_assert(a.locator("[name=role]").input_value() == "seller", "seller_default")
-        ui_assert(a.locator("[name=useOzon]").evaluate("el=>getComputedStyle(el).appearance") == "none", "market_checkbox_style")
+        ui_assert(
+            a.locator("[name=useOzon]").evaluate("el=>getComputedStyle(el).appearance")
+            == "none",
+            "market_checkbox_style",
+        )
         a.select_option("[name=role]", "seller")
         for m in ["Ozon", "Wildberries"]:
             a.check(f"[name=use{m}]")
-        fill(a, idOzon="123456")
+        fill(
+            a,
+            surname="Проверка",
+            name="Участник",
+            phone="+70000000000",
+            storeOzon="Озон склада",
+            storeWildberries="Магазин WB",
+            idOzon="123456",
+        )
         a.locator("dialog").get_by_role("button", name="Создать пользователя").click()
         temporary = a.locator("#issued-password").inner_text()
         login = a.locator("#issued-login").inner_text()
@@ -239,26 +272,39 @@ def run(origin, first):
         choose_market(a)
         a.locator('[data-act="go:users"]').first.click()
         try:
-            a.locator("button.item").filter(has_text="селлер").first.click()
-            ui_assert(not a.locator("[name=distribute]").is_checked(), "seller_has_no_plus_by_default")
-            a.check("[name=distribute]")
-            click(a, "Сохранить права")
+            a.locator(".seller-row .circle").first.click()
+            ui_assert(
+                a.locator("[name=level]").input_value() == "seller",
+                "seller_has_no_plus_by_default",
+            )
+            a.select_option("[name=level]", "Plus")
+            click(a, "Сохранить настройки")
             a.locator("dialog").wait_for(state="hidden")
-            a.locator("button.item").filter(has_text="селлер Plus").first.wait_for()
+            a.locator("button.item").filter(has_text="Селлер Plus").first.wait_for()
             b.reload()
             choose_market(b)
             click(b, "Профиль")
             b.get_by_role("heading", name="Профиль", exact=True).wait_for()
-            b.locator("main").get_by_text("селлер Plus", exact=True).wait_for()
-            b.locator("main").get_by_text("передача своего товара другим селлерам", exact=False).wait_for()
-            a.locator("button.item").filter(has_text="селлер Plus").first.click()
-            a.uncheck("[name=distribute]")
-            click(a, "Сохранить права")
+            b.locator("main").get_by_text("Селлер Plus", exact=True).wait_for()
+            b.locator("main").get_by_text(
+                "передача своего товара другим селлерам", exact=False
+            ).wait_for()
+            a.locator(".seller-row").filter(has_text="Селлер Plus").locator(
+                ".circle"
+            ).click()
+            a.select_option("[name=level]", "seller")
+            click(a, "Сохранить настройки")
             a.locator("dialog").wait_for(state="hidden")
-            ui_assert(not a.locator("button.item").filter(has_text="селлер Plus").count(), "seller_plus_revocation")
-            a.locator("button.item").filter(has_text="селлер").first.click()
+            ui_assert(
+                not a.locator("button.item").filter(has_text="Селлер Plus").count(),
+                "seller_plus_revocation",
+            )
+            a.locator(".seller-row .circle").first.click()
         except Exception:
-            print("FAIL: test_plus_account_flow (tests.browser.Checks.test_plus_account_flow)", flush=True)
+            print(
+                "FAIL: test_plus_account_flow (tests.browser.Checks.test_plus_account_flow)",
+                flush=True,
+            )
             raise
         a.locator("dialog summary").filter(has_text="сбросить пароль").click()
         click(a, "Выдать одноразовый пароль")
@@ -308,7 +354,7 @@ def run(origin, first):
         b.evaluate("checkMarket()")
         assert b.locator(".main-photo strong").inner_text() == "0 пар"
         assert "Данные на" in b.locator(".main-photo").inner_text()
-        assert not b.get_by_text("Весь склад · все магазины").count()
+        assert not b.get_by_text("Итоги склада").count()
         b.locator(".main-photo").click()
         b.locator("dialog[open]").get_by_text("Сегодня", exact=True).wait_for()
         assert not b.locator('[data-act="go:orders"]').count()

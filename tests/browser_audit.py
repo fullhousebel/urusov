@@ -165,7 +165,8 @@ def audit(origin, _first):
         page.locator(".market-context").click()
         choose_market(page)
         sweep(page, "Ozon")
-        assert page.evaluate("""() => {
+        assert page.evaluate(
+            """() => {
             const keep = data, previous = scope;
             const now = Date.parse('2027-01-02T00:05:00+03:00')/1000;
             const good = {shop:'one',market:'Ozon',mode:'fbs',through:now,since:now-86400,state:'current'};
@@ -182,9 +183,11 @@ def audit(origin, _first):
                 good.state = 'stale';
                 return mixed && empty && week && midnight && !heroStatus().includes('0 пар');
             } finally {data = keep;scope = previous;}
-        }""")
-        assert page.evaluate(
-            """() => {
+        }"""
+        )
+        assert (
+            page.evaluate(
+                """() => {
                 const sent = (iso, qty, overrides = {}) => ({
                     mode:'fbs', state:'sent', source:'api', market:'Ozon', shop:'one',
                     sent:Date.parse(iso)/1000, qty, ...overrides
@@ -210,24 +213,28 @@ def audit(origin, _first):
                 scope = original;
                 return [all.today, single.today, single.week, single.month, single.days];
             }"""
-        ) == [
-            37,
-            5,
-            11,
-            7,
-            {"2027-01-02": 5, "2027-01-01": 2, "2026-12-28": 4, "2026-12-27": 8},
-        ]
+            )
+            == [
+                37,
+                5,
+                11,
+                7,
+                {"2027-01-02": 5, "2027-01-01": 2, "2026-12-28": 4, "2026-12-27": 8},
+            ]
+        )
         page.locator(".main-photo").click()
         page.locator("dialog summary").filter(has_text="По дням").click()
         page.locator("dialog summary").filter(has_text="Требуют сверки").click()
         assert "6 пар" in page.locator("dialog").inner_text()
         assert "Сверить остаток" in page.locator("dialog").inner_text()
         assert "Проверить тариф" in page.locator("dialog").inner_text()
-        assert page.evaluate("""async () => {
+        assert page.evaluate(
+            """async () => {
             const report = await readScreen('money',market,scope);
             return report.statements.some(r => r.fbs===6 && !r.billed &&
                 billText(r,report).includes('стоимость уточняется'));
-        }""")
+        }"""
+        )
         sweep(page, "FBS report", modal=True, last='dialog [data-act="go:orders"]')
         click("Заказы ФБС")
         page.get_by_role("heading", name="Заказы ФБС").wait_for()
@@ -333,7 +340,7 @@ def audit(origin, _first):
         )
         assert page.locator(".sheet-body").evaluate("el => el.clientHeight > 50")
         page.locator("dialog").get_by_role(
-            "button", name="Все магазины", exact=True
+            "button", name="Все селлеры", exact=True
         ).click()
         page.locator("dialog").wait_for(state="hidden")
         click("Приём")
@@ -371,7 +378,8 @@ def audit(origin, _first):
         assert page.evaluate(
             "data.statements.some(r => r.billed===18000 && billText(r).includes('180 ₽'))"
         )
-        assert page.evaluate("""() => {
+        assert page.evaluate(
+            """() => {
             const row = data.shipments[0];
             const month = data.statements.find(r => r.shipments.includes(row.id));
             return !data.jobs && !data.priceDecisions && !data.fbsReviews &&
@@ -380,7 +388,8 @@ def audit(origin, _first):
                 !row.posted && row.priced && row.qty === 6 &&
                 month.fbs === row.qty && month.shipments.length === 1 &&
                 billText(month).split('100-20-1').length === 2;
-        }""")
+        }"""
+        )
         click("Главная")
         hero.wait_for()
         assert page.evaluate("selectedFbs().today === 6")
@@ -459,10 +468,14 @@ def audit(origin, _first):
         assert not page.locator(".market-context,.market-tile").count()
         for role in ("approve", "dispatch"):
             enter(role, "Приём с фабрики")
-            assert not page.locator("nav,.market-tile").count()
+            assert not page.locator(".market-tile").count()
+            assert page.locator("nav button").all_text_contents() == [
+                "Приём",
+                "Профиль",
+            ]
             click("Профиль")
             page.get_by_role("heading", name="Профиль").wait_for()
-            click("Склад УРУСОВ")
+            click("Приём")
             page.get_by_role("heading", name="Приём с фабрики").wait_for()
         # Reach an action from a second page, without duplicating the first one.
         with core.transaction(False) as db:
@@ -498,4 +511,7 @@ def audit(origin, _first):
 
 
 if __name__ == "__main__":
+    from tests.browser_cabinets import walkthrough
+
+    main(walkthrough)
     main(audit)

@@ -21,7 +21,7 @@ function tariffs() {
       ['box', serviceLabel('box')],
     ]) +
       money('price', 'Цена') +
-      select('shop', 'Магазин', [['', 'Все'], ...opts(shops())], '', true) +
+      select('shop', 'Селлер', scope ? opts(shops()) : [['', 'Все'], ...opts(shops())], scope, !scope) +
       select(
         'market',
         'Площадка',
@@ -55,7 +55,7 @@ function tariffs() {
   return card(
     details('Тарифы', active + price) +
       details('Скидки · сборка и короб', discounts + discount) +
-      details('Калькулятор затрат', calculator()),
+      (scope ? '' : details('Калькулятор затрат', calculator())),
   );
 }
 function calculator() {
@@ -224,7 +224,8 @@ function historicalPrices() {
 }
 
 function billText(r, report = data) {
-  const shipments = new Set(r.shipments), payments = new Set(r.payments);
+  const shipments = new Set(r.shipments),
+    payments = new Set(r.payments);
   const pending = (n) => (n ? ' · итог неполный, без стоимости отгрузок — ' + n : '');
   return [
     who(r.shop).shops[r.market] + ' · ' + r.market + ' · ' + r.month,
@@ -237,9 +238,7 @@ function billText(r, report = data) {
           ? dateTime(j.sent) + ' · ФБС · ' + pairs(j.qty) + ' · стоимость уточняется'
           : [
               dateTime(j.sent) + ' · ' + j.ref + ' · ' + (j.mode === 'fbs' ? 'ФБС' : 'ФБО'),
-              ...j.lines.map((l, i) =>
-                [l.model, l.sku, l.size, fee(j.invoice.services[i])].join(' '),
-              ),
+              ...j.lines.map((l, i) => [l.model, l.sku, l.size, fee(j.invoice.services[i])].join(' ')),
               j.boxes ? 'Короба ' + (j.box || '') + ' ' + fee(j.invoice.delivery) : '',
               'Начислено ' + rub(j.invoice.total) + ' · оплата ' + j.invoice.due,
             ]
@@ -260,13 +259,19 @@ function finance() {
   return (
     title('Услуги склада') +
     stack(
-      (lead()
-        ? historicalPrices() + tariffs()
-        : card(
-            op('Средства доступны к получению', 'payment', { market }, money('amount', 'Сумма'), (f) => ({
-              amount: kop(f.amount),
-            })),
-          )) +
+      (lead() ? historicalPrices() + tariffs() : '') +
+        (!lead() || scope
+          ? card(
+              op(
+                scope ? 'Записать уведомление об оплате' : 'Средства доступны к получению',
+                'payment',
+                { market },
+                money('amount', scope ? 'Заявлено селлером' : 'Сумма') +
+                  (scope ? '<small>Долг уменьшится после подтверждения получения.</small>' : ''),
+                (f) => ({ amount: kop(f.amount) }),
+              ),
+            )
+          : '') +
         list(
           data.payments.filter((p) => selected(p) && !p.confirmed),
           (p) =>
@@ -387,7 +392,7 @@ function ownerReport() {
     title('Партии по получателям') +
     stack(
       (me().role === 'owner' && feature('demand') ? demandForm() : '') +
-        (!lead() && data.owners.length
+        ((!lead() || scope) && data.owners.length
           ? details(
               'Группы размеров',
               op(

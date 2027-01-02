@@ -8,11 +8,13 @@ import sqlite3
 import subprocess
 import sys
 import tarfile
+import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+LIVE_CABINET = "a8de4d1a7f684cd59f3e360b3c98dd1feb3f35a3"
 BASE = "6425312299a405f8bd0408b914d07660866f0f61"
 OLD_FBS = "ebd68b782c8fd3378d2c1b57d6ef8f95309dcb20"
 VISUAL = "e1886db35a9aaf76068416d7ee2a36ac6047963d"
@@ -52,6 +54,50 @@ def legacy_run(revision):
             consent=accounts.policy()[1],
         )
 
+    if revision == LIVE_CABINET:
+        from server import documents
+        from tests.legal_fixture import accept, bundle
+
+        core.init()
+        start = secrets.token_urlsafe(24)
+        with core.transaction() as db:
+            accounts.bootstrap(db, "issued-chief", start)
+            documents.publish(db, bundle())
+        post(a, "login", login="issued-chief", password=start)
+        accept(a)
+        post(
+            a,
+            "setup",
+            surname="Демидов",
+            name="Артём",
+            phone="+70000000007",
+            login="chief01",
+            password=passwords["chief01"],
+            repeat=passwords["chief01"],
+        )
+        seller = post(a, "invite", role="seller", markets=["Ozon", "Wildberries"])
+        post(b, "login", login=seller["login"], password=seller["temporary"])
+        accept(b)
+        post(
+            b,
+            "setup",
+            surname="Иванова",
+            name="Дарья",
+            phone="+70000000006",
+            login="Seller01",
+            password=passwords["Seller01"],
+            repeat=passwords["Seller01"],
+        )
+        post(a, "access", target=seller["id"], enabled=True, flags=["distribute"])
+        batch = post(
+            a,
+            "intake",
+            owner=seller["id"],
+            date="2027-01-02",
+            lines=[dict(model="Миграция", sku="CT-01", pieces=60, boxes=5)],
+        )["id"]
+        post(a, "advance", step="receive", key=batch, actual=[60])
+        return
     if revision == PREVIOUS:
         core.init()
     if revision == BASE:
@@ -254,6 +300,44 @@ class Migration(unittest.TestCase):
                     ).fetchone()[0],
                     1,
                 )
+
+    def test_from_live_cabinet(self):
+        from server import core
+        from tests.recovery_drill import content
+        from tests.test_live import client
+
+        # No production snapshot or keys. Old code creates users, decisions and
+        # inventory, then both accounts sign in after a double start of new code.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db = root / "warehouse.sqlite3"
+            passwords = {
+                key: secrets.token_urlsafe(20) for key in ("chief01", "Seller01")
+            }
+            passwords["Seller01"] += "Я"
+            archived(LIVE_CABINET, root / "old", db, passwords)
+            before = content(db)
+            with patch.dict(os.environ, URUSOV_DB=str(db), URUSOV_ORIGIN=ORIGIN):
+                core.init()
+                core.init()
+                self.assertEqual(content(db), before)
+                for login, role in (("chief01", "lead"), ("Seller01", "seller")):
+                    c = client()
+                    self.assertEqual(
+                        c.post(
+                            "/api/login",
+                            json=dict(login=login.lower(), password=passwords[login]),
+                        ).status_code,
+                        200,
+                    )
+                    state = c.get("/api/state").json()
+                    self.assertFalse(state.get("pending") or state["setup"])
+                    self.assertEqual(state["me"]["role"], role)
+                    self.assertEqual(state["positions"][0]["free"], 60)
+                    if role == "seller":
+                        self.assertEqual(state["me"]["flags"], ["distribute"])
+                        self.assertEqual(state["me"]["profile"]["surname"], "Иванова")
+                self.assertEqual(content(db)["decisions"], before["decisions"])
 
     def test_from_published(self):
         from server import archive, core, documents, s3store, migrations

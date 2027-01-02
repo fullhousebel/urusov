@@ -49,7 +49,11 @@ def item(p):
 
 
 def intake_allowed(w, b):
-    return w.lead or w.me in (b["owner"], b["approve"], b["dispatch"])
+    return (w.lead and w.includes(b["owner"])) or w.me in (
+        b["owner"],
+        b["approve"],
+        b["dispatch"],
+    )
 
 
 def contents(lines):
@@ -66,7 +70,7 @@ def intake(
     approve: Id | None = None,
     dispatch: Id | None = None,
 ):
-    require(w.lead or w.me == owner)
+    require(w.includes(owner) and (w.lead or w.me == owner))
     w.member(owner, TRADERS)
     day(date)
     if approve:
@@ -111,6 +115,7 @@ def advance(
     window: Note = "",
 ):
     b = w.get("batch", key)
+    require(w.includes(b["owner"]))
     check(step in STEPS)
     before, after, role = STEPS[step]
     require(w.lead or (role != "lead" and b[role] == w.me))
@@ -227,7 +232,7 @@ def balance(w, p, *, display=False, index=None):
 
 def own(w, key):
     p = w.get("position", key)
-    require(w.trader and w.me == p["holder"])
+    require((w.trader or w.cabinet) and w.subject == p["holder"])
     return p
 
 
@@ -240,13 +245,14 @@ def available(w, p, n):
 
 @action
 def request_goods(w: Work, owner: Id, market: Market, product: Item, qty: Qty):
-    w.shop(w.me, market)
-    require(w.me != owner)
-    w.member(owner, TRADERS)
+    w.shop(w.subject, market)
+    require(w.subject != owner)
+    person = w.member(owner, TRADERS)
+    require(w.lead or not person["temporary"])
     return w.new(
         "transfer",
         owner=owner,
-        recipient=w.me,
+        recipient=w.subject,
         market=market,
         requested=qty,
         offered=0,
@@ -268,21 +274,25 @@ def offer(
     cost: Money | None = None,
 ):
     p = own(w, position)
-    require(w.feature("distribute") and p["owner"] == w.me and recipient != w.me)
+    require(
+        (w.cabinet or w.feature("distribute"))
+        and p["owner"] == w.subject
+        and recipient != w.subject
+    )
     require(cost is None or w.feature("cost"))
     w.shop(recipient, market)
     available(w, p, qty)
     if request:
         t = w.get("transfer", request)
         require(
-            (t["owner"], t["recipient"], t["market"]) == (w.me, recipient, market)
+            (t["owner"], t["recipient"], t["market"]) == (w.subject, recipient, market)
             and item(t) == item(p)
         )
         conflict(t["state"] == "requested" and t["requested"] >= qty)
     else:
         request = w.new(
             "transfer",
-            owner=w.me,
+            owner=w.subject,
             recipient=recipient,
             market=market,
             requested=0,
@@ -291,6 +301,8 @@ def offer(
             **item(p),
         )
         t = w.get("transfer", request)
+    if w.cabinet:
+        t["authorizedBy"] = w.me
     t.update(state="pending", source=position, offered=qty, cost=cost, offeredAt=w.now)
     return request
 
@@ -307,13 +319,13 @@ def decide(
     ],
 ):
     t = w.get("transfer", key)
-    sender = w.me == t["owner"]
-    require(sender or w.me == t["recipient"])
+    sender = w.subject == t["owner"]
+    require(sender or w.subject == t["recipient"])
     state = t["state"]
     if decision == "hide":
         conflict(state in CLOSED)
-        if w.me not in t["hidden"]:
-            t["hidden"].append(w.me)
+        if w.subject not in t["hidden"]:
+            t["hidden"].append(w.subject)
         return key
     if decision == "cancel":
         conflict(state == ("pending" if sender else "requested"))
@@ -335,7 +347,11 @@ def decide(
             t.update(state="declined")
         else:
             p = w.get("position", t["source"])
-            require("distribute" in w.member(t["owner"])["flags"])
+            sender_flags = w.member(t["owner"])["flags"]
+            if "authorizedBy" in t:
+                w.member(t["authorizedBy"], ("lead",))
+            else:
+                require("distribute" in sender_flags)
             n = t["offered"]
             if state == "declined":
                 available(w, p, n)
@@ -344,7 +360,7 @@ def decide(
             t["position"] = w.new(
                 "position",
                 owner=t["owner"],
-                holder=w.me,
+                holder=w.subject,
                 lot=p["lot"],
                 batch=p["batch"],
                 transfer=key,
@@ -362,18 +378,18 @@ def clear_closed(w: Work):
     require(w.trader)
     for t in w.of("transfer").values():
         if (
-            w.me in (t["owner"], t["recipient"])
+            w.subject in (t["owner"], t["recipient"])
             and t["state"] in CLOSED
-            and w.me not in t["hidden"]
+            and w.subject not in t["hidden"]
         ):
-            t["hidden"].append(w.me)
-    return w.me
+            t["hidden"].append(w.subject)
+    return w.subject
 
 
 @action
 def recall(w: Work, key: Id, qty: Qty):
     t = w.get("transfer", key)
-    require(t["owner"] == w.me)
+    require(t["owner"] == w.subject)
     conflict(
         t["state"] == "accepted" and qty <= w.get("position", t["position"])["physical"]
     )
@@ -384,7 +400,7 @@ def recall(w: Work, key: Id, qty: Qty):
 def preview(w, owner):
     result = {}
     for p in w.of("position").values():
-        if p["owner"] == owner and p["holder"] == w.me and owner != w.me:
+        if p["owner"] == owner and p["holder"] == w.subject and owner != w.subject:
             n = balance(w, p)["free"]
             if n:
                 result[p["id"]] = n
@@ -395,7 +411,7 @@ def preview(w, owner):
 def give_back(
     w: Work, owner: Id, amounts: dict[Id, Qty], all_free: bool, verified: bool
 ):
-    require(w.trader and owner != w.me)
+    require((w.trader or w.cabinet) and owner != w.subject)
     check(amounts and (all_free or len(amounts) == 1))
     check(verified, "Сверь карточки и новые заказы на обеих площадках")
     if all_free:
@@ -418,7 +434,7 @@ def give_back(
         p["physical"] -= n
         w.get("position", p["lot"])["physical"] += n
         t["recall"] = max(0, t.get("recall", 0) - n)
-    return w.new("back", holder=w.me, owner=owner, amounts=amounts)
+    return w.new("back", holder=w.subject, owner=owner, amounts=amounts)
 
 
 def verify_changes(w):

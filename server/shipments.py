@@ -5,7 +5,9 @@ from .stock import item
 
 
 def visible(w, shop, market):
-    return w.lead or (w.trader and w.me == shop and market in w.u["shops"])
+    return (w.lead and w.includes(shop)) or (
+        w.trader and w.me == shop and market in w.u["shops"]
+    )
 
 
 def public_invoice(invoice):
@@ -63,9 +65,11 @@ def _row(shop, receipt, job):
         ),
         boxes=job["boxes"] if posted else 0,
         box=job.get("box") if posted else None,
-        lines=[dict(**item(line), qty=line["qty"]) for line in lines]
-        if lines
-        else [dict(qty=qty)],
+        lines=(
+            [dict(**item(line), qty=line["qty"]) for line in lines]
+            if lines
+            else [dict(qty=qty)]
+        ),
         invoice=invoice,
     )
 

@@ -40,6 +40,7 @@ def tariff(
     box: Text | None = None,
 ):
     require(w.lead)
+    require(w.includes(shop))
     if shop:
         w.member(shop, TRADERS)
         if market:
@@ -63,6 +64,7 @@ def tariff(
 @action
 def discount(w: Work, shop: Id, market: Market, unit: Percent, box: Percent):
     require(w.lead)
+    require(w.includes(shop))
     w.shop(shop, market)
     return w.new("discount", shop=shop, market=market, unit=unit, box=box)
 
@@ -231,6 +233,7 @@ _PREVIEW_KEY = secrets.token_bytes(32)
 def _quote(w, key, revision, choices, reason):
     require(w.lead)
     r = w.get("receipt", key)
+    require(w.includes(r.get("shop")))
     review = pricing_review(w, r)
     conflict(
         review and review["revision"] == revision, "Расчёт изменился. Открой его заново"
@@ -287,15 +290,16 @@ def apply_fbs_price(
 
 @action
 def payment(w: Work, market: Market, amount: Money):
-    w.shop(w.me, market)
+    w.shop(w.subject, market)
     check(amount > 0)
-    return w.new("payment", shop=w.me, market=market, announced=amount)
+    return w.new("payment", shop=w.subject, market=market, announced=amount)
 
 
 @action
 def confirm(w: Work, key: Id, received: Money):
     require(w.lead)
     p = w.get("payment", key)
+    require(w.includes(p["shop"]))
     conflict("received" not in p)
     p.update(received=received, confirmed=w.now, by=w.me)
     return key

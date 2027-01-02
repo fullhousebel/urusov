@@ -38,7 +38,12 @@ function editCredentials(login) {
       'Сохранить',
       'credentials',
       {},
-      passwordField('currentPassword', document.documentElement.dataset.mirror ? 'Код входа или изменённый пароль зеркала' : 'Текущий пароль') +
+      passwordField(
+        'currentPassword',
+        document.documentElement.dataset.mirror
+          ? 'Код входа или изменённый пароль зеркала'
+          : 'Текущий пароль',
+      ) +
         (login ? loginField('Новый логин · от 6 символов', true) : passwordPair()) +
         '<small>После сохранения остальные сеансы завершатся.</small>',
       (f) => f,
@@ -48,69 +53,144 @@ function editCredentials(login) {
 // Public introduction. All examples below are static, fictional values, never cabinet data.
 function publicOverview() {
   const examples = [
-    ['Boxes', 'Физический остаток', 'Видно, сколько единиц конкретного товара действительно свободно на складе.', '120 в наличии · 12 в резерве · 108 свободно'],
-    ['ScanLine', 'ФБС', 'От сборки до фактической передачи заказа в логистику. Возвраты учитываются отдельно.', 'Передано в логистику · 76 единиц'],
-    ['Truck', 'ФБО', 'Заявка на подготовку и отправку товаров на склады маркетплейсов.', 'Заявка · 4 короба / 48 единиц'],
-    ['PackageOpen', 'Приём товара', 'Приёмка с подтверждением фактического количества.', 'Принято · 120 единиц'],
-    ['HandCoins', 'Расчёты за работу', 'Выполненные складские операции, тарифы и начисления.', '120 единиц × 30 ₽ = 3 600 ₽'],
+    [
+      'Boxes',
+      'Физический остаток',
+      'Видно, сколько единиц конкретного товара действительно свободно на складе.',
+      '120 в наличии · 12 в резерве · 108 свободно',
+    ],
+    [
+      'ScanLine',
+      'ФБС',
+      'От сборки до фактической передачи заказа в логистику. Возвраты учитываются отдельно.',
+      'Передано в логистику · 76 единиц',
+    ],
+    [
+      'Truck',
+      'ФБО',
+      'Заявка на подготовку и отправку товаров на склады маркетплейсов.',
+      'Заявка · 4 короба / 48 единиц',
+    ],
+    [
+      'PackageOpen',
+      'Приём товара',
+      'Приёмка с подтверждением фактического количества.',
+      'Принято · 120 единиц',
+    ],
+    [
+      'HandCoins',
+      'Расчёты за работу',
+      'Выполненные складские операции, тарифы и начисления.',
+      '120 единиц × 30 ₽ = 3 600 ₽',
+    ],
   ];
-  sheet('Как помогает УРУСОВ',
+  sheet(
+    'Как помогает УРУСОВ',
     '<p class="entry-demo-note">Демонстрация на условных данных. Реальные магазины недоступны без входа.</p>' +
-    examples.map(([symbol, name, desc, value]) =>
-      '<details class="entry-demo"><summary>' + icon(symbol, 21) + '<strong>' + name +
-      '</strong>' + icon('ChevronDown', 17) + '</summary><p>' + desc +
-      '</p><output>' + value + '</output></details>'
-    ).join('') +
-    '<small>Платформа ведёт работу конкретного склада. Она не заменяет личный кабинет продавца на маркетплейсе.</small>'
+      examples
+        .map(
+          ([symbol, name, desc, value]) =>
+            '<details class="entry-demo"><summary>' +
+            icon(symbol, 21) +
+            '<strong>' +
+            name +
+            '</strong>' +
+            icon('ChevronDown', 17) +
+            '</summary><p>' +
+            desc +
+            '</p><output>' +
+            value +
+            '</output></details>',
+        )
+        .join('') +
+      '<small>Платформа ведёт работу конкретного склада. Она не заменяет личный кабинет продавца на маркетплейсе.</small>',
   );
 }
 function mirrorNotice() {
   const snapshot = document.documentElement.dataset.mirror;
   return snapshot
-    ? '<div class="mirror-note" role="status"><strong>Закрытое зеркало · ' + dateTime(Number(snapshot)) +
-      ' мск</strong><br>Новый снимок заменит все изменения</div>'
+    ? '<div class="mirror-note" role="status"><strong>Закрытое зеркало · ' +
+        dateTime(Number(snapshot)) +
+        ' мск</strong><br>Новый снимок заменит все изменения</div>'
     : '';
 }
 function entry() {
   if (!data && document.documentElement.dataset.mirror)
-    return '<main class="live">' + mirrorNotice() + title('Вход руководителя') +
-      card('<p>Введи одноразовый код зеркала. Срок действия — 5 минут. Не вводи пароль основного сайта.</p>' +
-        op('Войти', 'login', {}, passwordField('code', 'Одноразовый код'), (f) => f) +
-        documentLink()) + '</main>';
+    return (
+      '<main class="live">' +
+      mirrorNotice() +
+      title('Вход руководителя') +
+      card(
+        '<p>Введи одноразовый код зеркала. Срок действия — 5 минут. Не вводи пароль основного сайта.</p>' +
+          op('Войти', 'login', {}, passwordField('code', 'Одноразовый код'), (f) => f) +
+          documentLink(),
+      ) +
+      '</main>'
+    );
   if (!data)
     return (
       '<main class="entry-public front-main">' +
       '<div class="entry-brand"><img src="media/emblem.png" alt="" width="56" height="56"><div><h1>УРУСОВ</h1><p>Платформа управления фулфилментом</p></div></div>' +
       '<section class="entry-hero" aria-label="О платформе">' +
-        '<figure class="entry-photo"><img src="../photo-review/warehouse.webp" width="1222" height="423" alt="Стеллажи, товары и сотрудники за сборкой на складе"><figcaption>Складской процесс · иллюстрация</figcaption></figure>' +
-        '<div class="entry-intro"><h2>Фулфилмент<br>под контролем</h2><p>Остатки, приём и отгрузки Ozon и Wildberries. Всё по вашему складу, без лишних звонков и бумаги.</p>' +
-          '<div class="entry-flow" aria-label="Приём, остатки, отгрузка">' +
-          icon('PackageOpen', 19) + '<span>Приём</span>' + icon('ChevronRight', 13) +
-          icon('Boxes', 19) + '<span>Остатки</span>' + icon('ChevronRight', 13) +
-          icon('Truck', 19) + '<span>Отгрузка</span></div></div>' +
+      '<figure class="entry-photo"><img src="../photo-review/warehouse.webp" width="1222" height="423" alt="Стеллажи, товары и сотрудники за сборкой на складе"><figcaption>Складской процесс · иллюстрация</figcaption></figure>' +
+      '<div class="entry-intro"><h2>Фулфилмент<br>под контролем</h2><p>Остатки, приём и отгрузки Ozon и Wildberries. Всё по вашему складу, без лишних звонков и бумаги.</p>' +
+      '<div class="entry-flow" aria-label="Приём, остатки, отгрузка">' +
+      icon('PackageOpen', 19) +
+      '<span>Приём</span>' +
+      icon('ChevronRight', 13) +
+      icon('Boxes', 19) +
+      '<span>Остатки</span>' +
+      icon('ChevronRight', 13) +
+      icon('Truck', 19) +
+      '<span>Отгрузка</span></div></div>' +
       '</section>' +
       '<div class="entry-access">' +
-        '<section class="entry-form"><h2>Ваш кабинет</h2>' +
-          (!entryMode
-            ? stack(cta(bind(() => { entryMode = 'existing'; render(); }), 'У меня есть кабинет', 'UserRound') +
-              cta(bind(() => { entryMode = 'activate'; render(); }), 'Активировать кабинет', null, 'light'))
-            : (entryMode === 'activate' ? '<h3>Активация нового кабинета</h3>' : '<h3>Вход в кабинет</h3>') +
-              op(entryMode === 'activate' ? 'Продолжить' : 'Войти', 'login', {},
-                loginField(entryMode === 'activate' ? 'Временный логин' : 'Логин') +
-                passwordField('password', entryMode === 'activate' ? 'Временный пароль' : 'Пароль'), (f) => f) +
-              (entryMode === 'activate' ? '<small>Данные для активации выдает руководитель.</small>' : '') +
-              btn('Назад', () => { entryMode = ''; render(); })) +
-          '</section>' +
-        '<section class="entry-help"><h2>Как помогает УРУСОВ</h2><p>Посмотрите, как устроена работа склада, без входа в кабинет.</p>' +
-          action(bind(publicOverview), icon('Play', 18) + 'Посмотреть демо' + arrow, 'entry-overview') +
-        '</section>' +
-      '</div><footer class="entry-footer">' + documentLink() + '</footer></main>'
+      '<section class="entry-form"><h2>Ваш кабинет</h2>' +
+      (!entryMode
+        ? stack(
+            cta(
+              bind(() => {
+                entryMode = 'existing';
+                render();
+              }),
+              'У меня есть кабинет',
+              'UserRound',
+            ) +
+              cta(
+                bind(() => {
+                  entryMode = 'activate';
+                  render();
+                }),
+                'Активировать кабинет',
+                null,
+                'light',
+              ),
+          )
+        : (entryMode === 'activate' ? '<h3>Активация нового кабинета</h3>' : '<h3>Вход в кабинет</h3>') +
+          op(
+            entryMode === 'activate' ? 'Продолжить' : 'Войти',
+            'login',
+            {},
+            loginField(entryMode === 'activate' ? 'Временный логин' : 'Логин') +
+              passwordField('password', entryMode === 'activate' ? 'Временный пароль' : 'Пароль'),
+            (f) => f,
+          ) +
+          (entryMode === 'activate' ? '<small>Данные для активации выдает руководитель.</small>' : '') +
+          btn('Назад', () => {
+            entryMode = '';
+            render();
+          })) +
+      '</section>' +
+      '<section class="entry-help"><h2>Как помогает УРУСОВ</h2><p>Посмотрите, как устроена работа склада, без входа в кабинет.</p>' +
+      action(bind(publicOverview), icon('Play', 18) + 'Посмотреть демо' + arrow, 'entry-overview') +
+      '</section>' +
+      '</div><footer class="entry-footer">' +
+      documentLink() +
+      '</footer></main>'
     );
   const p = me().profile;
   const activation =
-    loginField('Личный логин · от 6 символов', true) +
-    '<small>Кириллица или латиница. Можно добавить цифры, точку, дефис или подчёркивание. Регистр важен только для пароля.</small>' +
-    passwordPair() +
+    (p.surname ? '<h2>Проверь свои данные</h2>' : '') +
     input('surname', 'Фамилия', 'text', p.surname, false, 'autocomplete="family-name"') +
     input('name', 'Имя', 'text', p.name, false, 'autocomplete="given-name"') +
     input(
@@ -122,12 +202,15 @@ function entry() {
       'autocomplete="additional-name"',
     ) +
     input('phone', 'Телефон с кодом страны', 'tel', p.phone, false, 'autocomplete="tel"') +
-    input('email', 'Email · необязательно', 'email', p.email, true, 'autocomplete="email"');
+    input('email', 'Email · необязательно', 'email', p.email, true, 'autocomplete="email"') +
+    loginField('Личный логин · от 6 символов', true) +
+    '<small>Русские и латинские буквы, цифры, точка, дефис, подчёркивание.</small>' +
+    passwordPair();
   return (
     '<main>' +
     title(data.recovery ? 'Восстановление доступа' : 'Активация кабинета') +
     card(
-      '<small>Одноразовый пароль уже использован. Заверши настройку в этом браузере.</small>' +
+      '<small>Заверши настройку в этом браузере.</small>' +
         op(
           data.recovery ? 'Сохранить пароль' : 'Активировать кабинет',
           'setup',
@@ -149,105 +232,230 @@ function marketplaceMark(m) {
   return '<img class="market-mark" src="media/' + file + '" alt="' + safe(m) + '" width="48" height="48">';
 }
 function shellHeader() {
-  const mark = '<span class="brand-lockup"><img src="media/emblem.png" alt="" width="46" height="46"><span class="brand-wordmark">УРУСОВ</span><span class="brand-mountains" aria-hidden="true"></span></span>';
-  const top =
-    '<div class="brand-bar">' +
-    action('go:hub', mark, 'elbrus-link') +
-    round('go:profile', 'UserRound', 'Профиль', 'account-shortcut') +
-    '</div>';
+  const logo =
+    '<span class="brand-lockup"><img src="media/emblem.png" alt="" width="44" height="44"><span class="brand-wordmark">УРУСОВ</span><span class="brand-mountains" aria-hidden="true"></span></span>';
   const inMarket = market && page !== 'hub';
-  const mpControl = inMarket
-    ? action('go:hub', marketplaceMark(market) + icon('ChevronDown', 14), 'context-button market-context')
+  const selectMarket = inMarket
+    ? action('go:hub', marketplaceMark(market) + icon('ChevronDown', 15), 'context-button market-context')
     : '';
-  const store = lead()
-    ? scope
-      ? shop(scope)
-      : 'Все магазины'
-    : safe(me().shops[market] || roleLabel(me()));
+  const label = scope ? display(subject()) : 'Все селлеры';
+  const context = lead()
+    ? action(
+        bind(pickShop),
+        icon('Users', 17) + '<span>' + safe(label) + '</span>' + icon('ChevronDown', 14),
+        'context-store' + (scope ? ' delegated' : ''),
+      )
+    : '<span class="shop-name">' + safe((inMarket && me().shops[market]) || display(me())) + '</span>';
   return (
     '<header class="work-head">' +
     mirrorNotice() +
-    top +
-    '<div class="work-context">' +
-    action('go:' + (factory() ? 'factory' : 'home'), 'Склад УРУСОВ', 'context-button') +
-    mpControl +
-    (inMarket ? action(lead() ? bind(pickShop) : 'go:profile', '<span>' + store + '</span>' + icon('ChevronDown', 13), 'context-store') : '') +
-    '</div></header>'
+    '<div class="brand-bar">' +
+    action(factory() ? 'go:factory' : 'go:hub', logo, 'elbrus-link') +
+    selectMarket +
+    '</div>' +
+    ((page === 'hub' || (!market && ['jobs', 'chats'].includes(page))) && !scope
+      ? ''
+      : '<div class="work-context">' +
+        context +
+        (scope
+          ? action(bind(exitCabinet), icon('ArrowLeft', 15) + 'К себе', 'context-back')
+          : '<span class="warehouse-label">Склад УРУСОВ</span>') +
+        '</div>') +
+    '</header>'
   );
 }
-function pickShop() {
+function exitCabinet() {
+  return navigate(market ? 'home' : 'hub', market, '');
+}
+function enterCabinet(p) {
+  const available = Object.keys(p.shops);
+  const selectedMarket = available.includes(market) ? market : '';
+  return navigate(selectedMarket || !available.length ? 'home' : 'hub', selectedMarket, p.id);
+}
+function sortedSellers(people) {
+  return people.filter(trader).sort((a, b) => display(a).localeCompare(display(b), 'ru'));
+}
+function sellerStatus(p) {
+  if (!p.enabled) return 'Доступ закрыт';
+  if ([1, 3].includes(p.temporary)) return 'Ждёт активации';
+  if (p.temporary) return 'Восстановление';
+  return 'Активирован';
+}
+function sellerRows(people, picker = false) {
+  return list(
+    people,
+    (p) => {
+      const subtitle = Object.entries(p.shops)
+        .map(([m, name]) => (m === 'Wildberries' ? 'WB' : m) + (name ? ' · ' + name : ''))
+        .join(' / ');
+      const open = action(
+        bind(() => (p.enabled ? enterCabinet(p) : permissions(p))),
+        '<span class="seller-initial">' +
+          safe(display(p)[0].toUpperCase()) +
+          '</span><span class="fill"><b>' +
+          safe(display(p)) +
+          '</b><small>' +
+          safe(subtitle || 'Без площадки') +
+          '</small><small class="seller-meta">' +
+          roleLabel(p) +
+          ' · ' +
+          sellerStatus(p) +
+          '</small></span>' +
+          arrow,
+        'item seller-open',
+      );
+      return (
+        '<div class="seller-row">' +
+        open +
+        (picker || !p.enabled
+          ? ''
+          : round(
+              bind(() => permissions(p)),
+              'Settings2',
+              'Настройки · ' + safe(display(p)),
+            )) +
+        '</div>'
+      );
+    },
+    'Пока нет селлеров',
+  );
+}
+function sellerList(people, picker = false) {
+  return (
+    '<section class="seller-list">' +
+    (people.length > 3
+      ? input('findSeller', 'Поиск по ФИО или магазину', 'search', '', true, 'autocomplete="off"')
+      : '') +
+    panel(sellerRows(people, picker)) +
+    '<small class="nothing" hidden>Никого не нашли</small></section>'
+  );
+}
+document.addEventListener('input', (e) => {
+  if (e.target.name !== 'findSeller') return;
+  const container = e.target.closest('.seller-list');
+  const term = e.target.value.trim().toLowerCase();
+  for (const node of container.querySelectorAll('.seller-row'))
+    node.hidden = !node.textContent.toLowerCase().includes(term);
+  container.querySelector('.nothing').hidden = !!container.querySelector('.seller-row:not([hidden])');
+});
+async function pickShop() {
+  const directory = await readScreen('users', '', '');
+  if (directory.me?.id !== me().id || !directory.people) return refresh();
   sheet(
-    'Магазин',
-    [['', 'Все магазины'], ...opts(shops())]
-      .map(([key, l]) => btn(safe(l), () => navigate('home', market, key)))
-      .join(''),
+    'Переключить кабинет',
+    btn('Все селлеры', exitCabinet) +
+      sellerList(
+        sortedSellers(directory.people).filter((p) => p.enabled),
+        true,
+      ),
   );
 }
 function hub(destination = 'home') {
   const intro = {
-    home: 'Операции по выбранному маркетплейсу. Физический остаток склада общий.',
+    home: 'Остаток склада общий для всех площадок.',
     jobs: 'Выбери площадку для поставок ФБО.',
     chats: 'Выбери площадку для чатов.',
   };
   return (
     title('Выбор площадки') +
-    '<p class="hub-intro">' + intro[destination] + '</p>' +
+    '<p class="hub-intro">' +
+    intro[destination] +
+    '</p>' +
     '<div class="market-tiles">' +
-    choices().map((m) =>
-      action(bind(() => navigate(destination, m, '')),
-        marketplaceMark(m) +
-        '<span class="market-tile-copy"><strong>' +
-          (lead() ? 'Кабинеты площадки' : safe(me().shops[m] || 'Мой кабинет')) +
-        '</strong><small>' + (m === market ? 'Текущая площадка' : 'Открыть кабинет') +
-        '</small></span>' + arrow,
-        'market-tile ' + (m === 'Ozon' ? 'market-ozon' : 'market-wb'),
+    choices()
+      .map((m) =>
+        action(
+          bind(() => navigate(destination, m, scope)),
+          marketplaceMark(m) +
+            '<span class="market-tile-copy"><strong>' +
+            m +
+            '</strong><small>' +
+            safe(subject().shops[m] || 'Открыть кабинет') +
+            '</small></span>' +
+            arrow,
+          'market-tile ' + (m === 'Ozon' ? 'market-ozon' : 'market-wb'),
+        ),
       )
-    ).join('') +
-    '</div>' +
-    '<div class="hub-foot">' + row('go:users', 'Users', 'Пользователи', 'Коллеги и магазины') + '</div>'
+      .join('') +
+    '</div><div class="hub-foot">' +
+    (scope
+      ? row('go:profile', 'Settings2', 'Настройки селлера', safe(display(subject())))
+      : row(
+          'go:users',
+          'Users',
+          lead() ? 'Селлеры' : 'Пользователи',
+          lead() ? 'Кабинеты и доступ' : 'Коллеги',
+        )) +
+    '</div>'
   );
 }
-const flags = {
-  distribute: 'селлер Plus — передача своего товара',
-  cost: 'Учёт стоимости товара',
-  demand: 'Динамика спроса',
-};
 function createUser() {
+  const identity =
+    input('surname', 'Фамилия') +
+    input('name', 'Имя') +
+    input('patronymic', 'Отчество · необязательно', 'text', '', true) +
+    input('phone', 'Телефон с кодом страны', 'tel', '', false, 'autocomplete="off"');
   sheet(
-    'Новый пользователь',
+    'Новый кабинет',
     op(
       'Создать пользователя',
       'invite',
       {},
-      select('role', 'Роль', Object.entries(roles).filter(([id]) => !['lead', 'owner'].includes(id)), 'seller') +
-        '<fieldset class="stack"><legend>Доступ к магазинам</legend>' +
+      select(
+        'role',
+        'Роль',
+        Object.entries(roles).filter(([id]) => !['lead', 'owner'].includes(id)),
+        'seller',
+      ) +
+        '<section class="seller-fields stack">' +
+        identity +
+        '<h3>Магазины</h3>' +
         markets
           .map(
             (m) =>
               '<div class="store-choice">' +
               tick('use' + m, m) +
+              '<fieldset disabled hidden>' +
+              input('store' + m, 'Название магазина') +
               input(
                 'id' + m,
-                m === 'Ozon' ? 'ID продавца Ozon · необязательно' : 'SID продавца WB · необязательно',
+                m === 'Ozon' ? 'Client ID · необязательно' : 'SID · необязательно',
                 'text',
                 '',
                 true,
                 'autocomplete="off"',
               ) +
-              '</div>',
+              '</fieldset></div>',
           )
           .join('') +
-        '</fieldset>' +
-        '<small>Для селлера выбери хотя бы одну площадку. Для фабрики оставь обе выключенными. Название магазина появится после подключения API.</small>',
-      (f) => ({
-        role: f.role,
-        markets: markets.filter((m) => f['use' + m]),
-        storeIds: Object.fromEntries(
-          markets.filter((m) => f['use' + m] && f['id' + m]?.trim()).map((m) => [m, f['id' + m].trim()]),
-        ),
-      }),
+        '</section>',
+      (f) => {
+        const chosen = markets.filter((m) => f['use' + m]);
+        if (f.role !== 'seller') return { role: f.role, markets: [] };
+        if (!chosen.length) throw Error('Выбери площадку');
+        return {
+          role: f.role,
+          markets: chosen,
+          identity: Object.fromEntries(['surname', 'name', 'patronymic', 'phone'].map((k) => [k, f[k]])),
+          storeNames: Object.fromEntries(chosen.map((m) => [m, f['store' + m]])),
+          storeIds: Object.fromEntries(
+            chosen.filter((m) => f['id' + m].trim()).map((m) => [m, f['id' + m].trim()]),
+          ),
+        };
+      },
     ),
   );
+  const fields = el('dialog .seller-fields');
+  const toggle = () => {
+    fields.hidden = el('dialog [name=role]').value !== 'seller';
+    fields.querySelectorAll('input').forEach((n) => (n.disabled = fields.hidden));
+    fields.querySelectorAll('.store-choice').forEach((n) => {
+      const field = n.querySelector('fieldset');
+      field.hidden = field.disabled = fields.hidden || !n.querySelector('input').checked;
+    });
+  };
+  el('dialog form').onchange = toggle;
+  toggle();
 }
 async function copyIssued(button) {
   const field = button.closest('.issued-value');
@@ -282,59 +490,137 @@ function issued(result) {
 }
 function shopSummary(p) {
   return Object.entries(p.shops)
-    .map(
-      ([m, name]) =>
-        m + (p.storeIds?.[m] ? ' · ' + p.storeIds[m] : '') + (name ? ' · ' + name : ' · ожидает подключения'),
-    )
+    .map(([m, name]) => m + (p.storeIds?.[m] ? ' · ' + p.storeIds[m] : '') + (name ? ' · ' + name : ''))
     .join(' / ');
+}
+function settingsForm(p) {
+  const links = Object.entries(p.shops)
+    .map(([m, name]) => {
+      const id = p.storeIds?.[m];
+      const verified = p.profile.apiMarkets?.includes(m);
+      return (
+        '<fieldset class="stack"><legend>' +
+        m +
+        '</legend><b>' +
+        safe(name || 'Без названия') +
+        '</b><small>' +
+        (verified
+          ? 'Профиль подтверждён через API'
+          : id
+            ? 'ID привязан · профиль не проверен'
+            : 'ID не указан') +
+        '</small>' +
+        (id
+          ? pair(m === 'Ozon' ? 'Client ID' : 'SID', safe(id))
+          : input(
+              'bind' + m,
+              m === 'Ozon' ? 'Client ID продавца' : 'SID продавца',
+              'text',
+              '',
+              true,
+              'autocomplete="off"',
+            )) +
+        '</fieldset>'
+      );
+    })
+    .join('');
+  return op(
+    'Сохранить настройки',
+    'cabinet_settings',
+    { target: p.id, expected: p.revision },
+    select(
+      'level',
+      'Уровень',
+      [
+        ['seller', 'Селлер'],
+        ['Plus', 'Plus'],
+        ['Pro', 'Pro'],
+        ['Ultra', 'Ultra'],
+      ],
+      levelOf(p),
+    ) +
+      input(
+        'title',
+        'Звание · необязательно',
+        'text',
+        p.profile.title,
+        true,
+        'maxlength="48" placeholder="Например, Амбассадор"',
+      ) +
+      (links
+        ? '<h3>Подключение API</h3>' +
+          links +
+          '<small>Привязка ID постоянная. Ключ подключается отдельно на сервере. Не вводи его здесь.</small>'
+        : ''),
+    (f) => ({
+      level: f.level,
+      title: f.title,
+      storeIds: Object.fromEntries(
+        markets.filter((m) => f['bind' + m]?.trim()).map((m) => [m, f['bind' + m].trim()]),
+      ),
+    }),
+  );
 }
 function permissions(p) {
   sheet(
     safe(display(p)),
     pair('Логин', safe(p.login)) +
-      pair('Роль', roleLabel(p)) +
-      (shopSummary(p) ? pair('Магазины', safe(shopSummary(p))) : '') +
+      pair('Состояние', sellerStatus(p)) +
       pair('Телефон', safe(p.profile.phone || '—')) +
-      op(
-        'Сохранить права',
-        'access',
-        { target: p.id },
-        tick('enabled', 'Доступ в кабинет', p.enabled) +
-          (['seller', 'owner'].includes(p.role)
-            ? Object.entries(flags)
-                .map(([k, l]) => tick(k, l, p.flags.includes(k)))
-                .join('')
-            : ''),
-        (f) => ({ enabled: !!f.enabled, flags: Object.keys(flags).filter((k) => f[k]) }),
+      (trader(p) && p.enabled ? settingsForm(p) : '') +
+      details(
+        'Доступ в кабинет',
+        op(p.enabled ? 'Закрыть доступ' : 'Восстановить доступ', 'access', {
+          target: p.id,
+          enabled: !p.enabled,
+          flags: p.flags,
+          expected: p.revision,
+        }),
       ) +
       (p.enabled
         ? details(
             'Завершить сеансы и сбросить пароль',
-            '<small>Текущий пароль перестанет работать. Все открытые сеансы пользователя завершатся.</small>' +
+            '<small>Все открытые сеансы завершатся. Прежний пароль перестанет работать.</small>' +
               op('Выдать одноразовый пароль', 'reset', { target: p.id }),
           )
         : ''),
   );
 }
 function directory() {
+  if (lead()) {
+    const sellers = sortedSellers(data.people);
+    const staff = data.people.filter((p) => ['approve', 'dispatch'].includes(p.role));
+    return (
+      title('Селлеры') +
+      stack(
+        cta(bind(createUser), 'Создать пользователя', 'UserRoundPlus') +
+          sellerList(sellers) +
+          (staff.length
+            ? details(
+                'Команда фабрики · ' + staff.length,
+                list(staff, (p) =>
+                  row(
+                    bind(() => permissions(p)),
+                    'Factory',
+                    safe(display(p)),
+                    roleLabel(p),
+                  ),
+                ),
+              )
+            : ''),
+      )
+    );
+  }
   const rows = data.people
+    .filter((p) => p.id !== me().id && trader(p))
     .map((p) => {
-      const label = safe(display(p)) + ' · ' + roleLabel(p);
-      const detail =
-        safe(shopSummary(p)) + (p.enabled === 0 ? ' · доступ закрыт' : p.temporary ? ' · ожидает входа' : '');
-      if (lead() && p.id !== me().id)
-        return row(
-          bind(() => permissions(p)),
-          'UserRound',
-          label,
-          detail,
-        );
+      const label = safe(display(p));
       if (data.colleagues.includes(p.id))
         return row(
           bind(async () => {
             const r = await api('colleague/' + p.id);
             sheet(
-              'Только просмотр · ' + safe(display(p)),
+              'Только просмотр · ' + label,
               list(r, (x) =>
                 card(
                   itemName(x) +
@@ -342,7 +628,10 @@ function directory() {
                       .map((k, i) =>
                         x[k] === undefined
                           ? ''
-                          : pair(['Свободно', 'В продаже', 'В резерве ФБС', 'Отложено', 'В заявках'][i], x[k]),
+                          : pair(
+                              ['Свободно', 'В продаже', 'В резерве ФБС', 'Отложено', 'В заявках'][i],
+                              x[k],
+                            ),
                       )
                       .join(''),
                 ),
@@ -351,44 +640,45 @@ function directory() {
           }),
           'Eye',
           label,
-          detail + ' · Посмотреть',
+          safe(shopSummary(p)) + ' · Посмотреть',
         );
-      return '<div class="live">' + label + '<small>' + detail + '</small></div>';
+      return '<div class="live">' + label + '<small>' + safe(shopSummary(p)) + '</small></div>';
     })
     .join('');
-  return (
-    title('Пользователи') +
-    stack(
-      (lead() ? btn('Создать пользователя', createUser) : '') +
-        panel(rows) +
-        (lead()
-          ? card(
-              details(
-                'Журнал доступа',
-                list(
-                  data.journal,
-                  (j) =>
-                    '<small>' +
-                    dateTime(j.stamp) +
-                    ' · ' +
-                    nameOf(j.uid) +
-                    ' · ' +
-                    ({
-                      invite: 'Создание пользователя',
-                      lead_recovery_enrolled: 'Зарегистрирован резервный код руководителя',
-                      lead_recovery_issued: 'Выдан одноразовый доступ руководителю',
-                      password_recovered: 'Пароль восстановлен',
-                    }[j.action] || safe(j.action)) +
-                    ' · ' +
-                    nameOf(j.target) +
-                    '<br>' +
-                    safe(j.details) +
-                    '</small>',
-                ),
-              ),
-            )
-          : ''),
-    )
+  return title('Пользователи') + panel(rows || '<div class="live">Пока нет коллег</div>');
+}
+async function accessLog() {
+  const result = await readScreen('users', '', '');
+  if (result.me?.id !== me().id || !result.journal) return refresh();
+  const person = (id) => safe(display(result.people.find((p) => p.id === id)));
+  const captions = {
+    invite: 'Создание кабинета',
+    access: 'Доступ',
+    cabinet_settings: 'Настройки селлера',
+    reset: 'Новый временный пароль',
+    share: 'Доступ коллег',
+    revoke_sessions: 'Завершение сеансов',
+    setup: 'Активация',
+    login_changed: 'Смена логина',
+    password_changed: 'Смена пароля',
+    password_recovered: 'Восстановление пароля',
+    lead_recovery_enrolled: 'Регистрация резервного кода',
+    lead_recovery_issued: 'Одноразовый доступ руководителя',
+  };
+  sheet(
+    'Журнал доступа',
+    list(result.journal, (j) =>
+      card(
+        '<b>' +
+          safe(captions[j.action] || j.action) +
+          '</b><small>' +
+          dateTime(j.stamp) +
+          ' · ' +
+          person(j.uid) +
+          (j.target && j.target !== j.uid ? ' → ' + person(j.target) : '') +
+          '</small>',
+      ),
+    ),
   );
 }
 function sharing(kind) {
@@ -407,36 +697,47 @@ function sharing(kind) {
   );
 }
 function profile() {
+  const p = subject();
+  const person = card(
+    (scope ? '' : avatarControl()) +
+      pair('ФИО', safe(display(p))) +
+      pair('Телефон', safe(p.profile.phone || '—')) +
+      (p.profile.email ? pair('Email', safe(p.profile.email)) : '') +
+      pair('Статус', roleLabel(p)) +
+      (p.flags.includes('distribute')
+        ? '<small>Доступна передача своего товара другим селлерам.</small>'
+        : '') +
+      (shopSummary(p) ? pair('Магазины', safe(shopSummary(p))) : ''),
+  );
+  if (scope)
+    return (
+      title('Профиль селлера') +
+      stack(
+        person +
+          panel(row(bind(pickShop), 'Users', 'Переключить кабинет', 'Все селлеры')) +
+          card(settingsForm(p)),
+      )
+    );
   return (
     title('Профиль') +
     stack(
-      card(
-        avatarControl() +
-          pair('ФИО', safe([me().profile.surname, me().profile.name, me().profile.patronymic].filter(Boolean).join(' ') || display(me()))) +
-          pair('Роль', roleLabel(me())) +
-          (['seller', 'owner'].includes(me().role)
-            ? '<small>Свой товар, заявки, отправки, отчёты и расчёты за работу склада.' +
-              (me().flags.includes('distribute') ? ' Plus: передача своего товара другим селлерам.' : '') +
-              (me().flags.includes('demand') ? ' Динамика спроса.' : '') +
-              (me().flags.includes('cost') ? ' Учёт стоимости товара.' : '') + '</small>'
-            : '') +
-          pair('Телефон', safe(me().profile.phone || '—')) +
-          (me().profile.email ? pair('Email', safe(me().profile.email)) : '') +
-          (shopSummary(me()) ? pair('Магазины', safe(shopSummary(me()))) : ''),
-      ) +
-        card(
-          pair('Логин', safe(me().login)) +
-            btn('Сменить логин', () => editCredentials(true)) +
-            btn('Сменить пароль', () => editCredentials(false)),
-        ) +
-        (!factory()
-          ? panel(row('go:users', 'Users', 'Пользователи', 'Коллеги и магазины')) +
-            (choices().length ? cta('go:hub', 'К выбору площадки') : '') +
-            (!lead() ? card(sharing('stock') + sharing('free')) : '')
+      person +
+        (lead()
+          ? panel(
+              row(bind(pickShop), 'Users', 'Переключить кабинет', 'Работа со складом селлера') +
+                row('go:users', 'Settings2', 'Селлеры', 'Уровни, магазины и доступ'),
+            )
           : '') +
-        (factory() ? cta('go:factory', 'Приём') : '') +
+        card(
+          group('Настройки') +
+            pair('Логин', safe(me().login)) +
+            btn('Сменить логин', () => editCredentials(true)) +
+            btn('Сменить пароль', () => editCredentials(false)) +
+            (!factory() && !lead() ? sharing('stock') + sharing('free') : '') +
+            (lead() ? btn('Журнал доступа', accessLog) : '') +
+            details('Сеансы', op('Выйти на всех устройствах', 'revoke_sessions', {})),
+        ) +
         logout() +
-        details('Сеансы', op('Выйти на всех устройствах', 'revoke_sessions', {})) +
         card(installControl() + profileDocuments()),
     )
   );

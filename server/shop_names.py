@@ -53,11 +53,9 @@ def connected(user, market, expected, *, read_only_token):
 
     def assigned(db):
         row = db.execute(
-            "SELECT shops,role,enabled,temporary FROM users WHERE id=?", (user,)
+            "SELECT shops,role,enabled,profile FROM users WHERE id=?", (user,)
         ).fetchone()
-        require(
-            row and row["enabled"] and not row["temporary"] and row["role"] in TRADERS
-        )
+        require(row and row["enabled"] and row["role"] in TRADERS)
         shops = json.loads(row["shops"])
         require(market in shops)
         link = db.execute(
@@ -71,7 +69,7 @@ def connected(user, market, expected, *, read_only_token):
             ).fetchone(),
             "Магазин уже привязан к другому кабинету",
         )
-        return shops
+        return shops, json.loads(row["profile"])
 
     with transaction(False) as db:
         assigned(db)
@@ -102,10 +100,15 @@ def connected(user, market, expected, *, read_only_token):
         "Нет названия магазина",
     )
     with transaction() as db:
-        shops = assigned(db)
-        if shops[market] != name.strip():
+        shops, previous = assigned(db)
+        synced = set(previous.get("apiMarkets", []))
+        if shops[market] != name.strip() or market not in synced:
+            previous["apiMarkets"] = sorted(synced | {market})
             shops[market] = name.strip()
-            db.execute("UPDATE users SET shops=? WHERE id=?", (dump(shops), user))
+            db.execute(
+                "UPDATE users SET shops=?,profile=? WHERE id=?",
+                (dump(shops), dump(previous), user),
+            )
             audit(
                 db, user, int(time.time()), "shop_name_synced", user, {"market": market}
             )

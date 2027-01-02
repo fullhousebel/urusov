@@ -36,8 +36,8 @@ def digest(value):
     ).hexdigest()
 
 
-# Keep the existing SQLite integer column. Both pending and redeemed states
-# stay truthy for the warehouse permission checks and legacy readers.
+# Activation governs personal sign-in only. Existing SQLite states and
+# one-time credential transitions stay compatible with legacy readers.
 INVITED, RECOVERY, ACTIVATING, RESETTING = 1, 2, 3, 4
 ACTIVE = 0
 
@@ -221,7 +221,8 @@ def personal_login(w, value):
 def personal_password(w, data):
     password = data["password"]
     check(
-        isinstance(password, str) and re.fullmatch(r"[!-~]{6,128}", password) is not None,
+        isinstance(password, str)
+        and re.fullmatch(r"[!-~]{6,128}", password) is not None,
         "Пароль: 6–128 знаков, только латинские буквы, цифры и спецсимволы без пробелов",
     )
     check(password == data["repeat"], "Пароли не совпадают")
@@ -236,18 +237,7 @@ def rotate(w, action):
     return session(w.db, w.me, w.now)
 
 
-def setup(w, data):
-    if w.u["temporary"] == RESETTING:
-        check(set(data) == {"password", "repeat"})
-        w.db.execute(
-            "UPDATE users SET password=?,temporary=0,expires=NULL WHERE id=?",
-            (personal_password(w, data), w.me),
-        )
-        return rotate(w, "password_recovered")
-    require(w.u["temporary"] == ACTIVATING)
-    required = {"login", "name", "surname", "phone", "password", "repeat"}
-    check(required <= data.keys() <= required | {"patronymic", "email"})
-    login = personal_login(w, data["login"])
+def contact(data):
     fields = ("name", "surname", "phone", "patronymic", "email")
     check(all(isinstance(data.get(k, ""), str) for k in fields))
     profile = {k: data.get(k, "").strip() for k in fields}
@@ -262,7 +252,6 @@ def setup(w, data):
     phone = re.sub(r"[ ()-]", "", profile["phone"])
     check(re.fullmatch(r"\+?[0-9]{10,15}", phone), "Введи телефон с кодом страны")
     profile["phone"] = phone
-    profile["loginDisplay"] = data["login"]
     email = profile["email"]
     check(
         not email
@@ -272,6 +261,24 @@ def setup(w, data):
         ),
         "Проверь email",
     )
+    return profile
+
+
+def setup(w, data):
+    if w.u["temporary"] == RESETTING:
+        check(set(data) == {"password", "repeat"})
+        w.db.execute(
+            "UPDATE users SET password=?,temporary=0,expires=NULL WHERE id=?",
+            (personal_password(w, data), w.me),
+        )
+        return rotate(w, "password_recovered")
+    require(w.u["temporary"] == ACTIVATING)
+    required = {"login", "name", "surname", "phone", "password", "repeat"}
+    check(required <= data.keys() <= required | {"patronymic", "email"})
+    login = personal_login(w, data["login"])
+    profile = dict(w.u["profile"])
+    profile.update(contact(data))
+    profile["loginDisplay"] = data["login"]
     w.db.execute(
         "UPDATE users SET login=?,password=?,temporary=0,expires=NULL,profile=? WHERE id=?",
         (login, personal_password(w, data), dump(profile), w.me),
@@ -311,6 +318,8 @@ def invite(
     role: Role,
     markets: list[Market],
     storeIds: dict[Market, str] | None = None,
+    identity: dict[str, str] | None = None,
+    storeNames: dict[Market, Text] | None = None,
 ):
     require(w.lead)
     check(
@@ -319,19 +328,33 @@ def invite(
         and len(set(markets)) == len(markets),
         "Проверь площадки и роль",
     )
+    profile = {}
+    if identity is not None or storeNames is not None:
+        check(
+            role in TRADERS
+            and identity
+            and identity.keys() <= {"surname", "name", "patronymic", "phone"}
+        )
+        check(
+            storeNames
+            and set(storeNames) == set(markets)
+            and all(v.isprintable() for v in storeNames.values())
+        )
+        profile = contact(identity)
     while True:
         login = "u-" + secrets.token_hex(6)
         if not w.db.execute("SELECT 1 FROM users WHERE login=?", (login,)).fetchone():
             break
     ident = uid()
     w.db.execute(
-        "INSERT INTO users(id,login,password,role,profile,shops,expires) VALUES (?,?,?,?,'{}',?,?)",
+        "INSERT INTO users(id,login,password,role,profile,shops,expires) VALUES (?,?,?,?,?,?,?)",
         (
             ident,
             login,
             temporary(w, login),
             role,
-            dump(dict.fromkeys(markets, "")),
+            dump(profile),
+            dump(storeNames or dict.fromkeys(markets, "")),
             w.now + TEMP,
         ),
     )
@@ -342,11 +365,74 @@ def invite(
     return ident
 
 
+def revision(person, bindings):
+    return digest(
+        dump(
+            [
+                person["id"],
+                person["enabled"],
+                person["flags"],
+                person["profile"],
+                person["shops"],
+                bindings,
+            ]
+        )
+    )
+
+
 @action
-def access(w: Work, target: Id, enabled: bool, flags: list[Flag]):
+def cabinet_settings(
+    w: Work,
+    target: Id,
+    expected: Text,
+    level: Literal["seller", "Plus", "Pro", "Ultra"],
+    title: str,
+    storeIds: dict[Market, str],
+):
+    require(w.lead and w.includes(target))
+    seller = w.member(target, TRADERS)
+    links = dict(
+        w.db.execute("SELECT market,seller FROM shop_bindings WHERE uid=?", (target,))
+    )
+    conflict(
+        revision(seller, links) == expected,
+        "Настройки изменились. Открой кабинет заново",
+    )
+    title = title.strip()
+    check(len(title) <= 48 and title.isprintable(), "Проверь звание")
+    for market, identity in storeIds.items():
+        w.shop(target, market)
+        shop_names.bind(w.db, target, market, identity)
+    flags = set(seller["flags"]) - {"distribute"}
+    if level == "Plus":
+        flags.add("distribute")
+    w.db.execute(
+        """UPDATE users SET flags=?,profile=json_set(profile,'$.level',?,'$.title',?) WHERE id=?""",
+        (dump(sorted(flags)), level, title, target),
+    )
+    w.details = dict(level=level, linked=sorted(storeIds.keys() - links.keys()))
+    return target
+
+
+@action
+def access(
+    w: Work, target: Id, enabled: bool, flags: list[Flag], expected: Text | None = None
+):
     require(w.lead and target in w.people and w.me != target)
     p = w.people[target]
     check(not flags or p["role"] in TRADERS)
+    if expected is not None:
+        links = dict(
+            w.db.execute(
+                "SELECT market,seller FROM shop_bindings WHERE uid=?", (target,)
+            )
+        )
+        conflict(expected == revision(p, links))
+    if ("distribute" in flags) != ("distribute" in p["flags"]):
+        w.db.execute(
+            "UPDATE users SET profile=json_remove(profile,'$.level') WHERE id=?",
+            (target,),
+        )
     w.db.execute(
         "UPDATE users SET enabled=?,flags=? WHERE id=?",
         (enabled, dump(sorted(set(flags))), target),
@@ -425,6 +511,10 @@ def shared(w, owner, scope):
 
 
 def room_allowed(w, r):
+    if w.cabinet:
+        return r["market"] in w.people[w.cabinet]["shops"] and (
+            not r["members"] or w.cabinet in r["members"]
+        )
     return w.lead or (
         w.trader
         and r["market"] in w.u["shops"]
@@ -449,7 +539,7 @@ def room(w: Work, market: Market, title: Text, members: list[Id]):
 def post(w: Work, channel: str, body: Note):
     check(body)
     if channel in MARKETS:
-        require(w.lead or channel in w.u["shops"])
+        require((w.lead and not w.cabinet) or channel in w.people[w.subject]["shops"])
     else:
         r = w.get("room", channel)
         require(room_allowed(w, r) and not (w.lead and r["members"]))

@@ -36,9 +36,12 @@ const markets = ['Ozon', 'Wildberries'],
     approve: 'Представитель фабрики',
     dispatch: 'Координатор отгрузок',
   };
-const roleLabel = (person) => ['seller', 'owner'].includes(person.role)
-  ? (person.flags?.includes('distribute') ? 'селлер Plus' : 'селлер')
-  : roles[person.role];
+const trader = (p) => ['seller', 'owner'].includes(p.role);
+const levelOf = (p) => p.profile?.level || (p.flags?.includes('distribute') ? 'Plus' : 'seller');
+const roleLabel = (p) =>
+  trader(p)
+    ? safe(p.profile?.title || (levelOf(p) === 'seller' ? 'Селлер' : 'Селлер ' + levelOf(p)))
+    : roles[p.role];
 let data = null,
   page = 'home',
   market = '',
@@ -48,18 +51,22 @@ let data = null,
 const me = () => data.me,
   lead = () => me().role === 'lead',
   factory = () => ['approve', 'dispatch'].includes(me().role);
-const feature = (k) => me().flags.includes(k),
-  choices = () => (lead() ? markets : markets.filter((m) => Object.hasOwn(me().shops, m)));
+const subject = () => data.cabinet || me();
+const feature = (k) => me().flags.includes(k) || (k === 'distribute' && !!data.cabinet);
+const choices = () =>
+  lead() && !data.cabinet ? markets : markets.filter((m) => Object.hasOwn(subject().shops, m));
 const sum = (list, fn) => list.reduce((n, x) => n + fn(x), 0);
 const who = (id) => data.people?.find((p) => p.id === id);
 const display = (p) =>
-  [p?.name || p?.profile?.name, p?.surname || p?.profile?.surname].filter(Boolean).join(' ') ||
+  [p?.surname || p?.profile?.surname, p?.name || p?.profile?.name, p?.patronymic || p?.profile?.patronymic]
+    .filter(Boolean)
+    .join(' ') ||
   p?.login ||
   'Участник';
 const nameOf = (id) => safe(display(who(id)));
 const shop = (id, m = market) => safe(who(id)?.shops[m] || display(who(id)));
 const shops = () =>
-  data.people.filter((p) => Object.hasOwn(p.shops, market) && p.enabled !== 0 && !p.temporary);
+  data.people.filter((p) => Object.hasOwn(p.shops, market) && p.enabled !== 0 && (!scope || p.id === scope));
 const selected = (r) => r.market === market && (!scope || r.shop === scope);
 const dateTime = (t) =>
   new Date(t * 1000).toLocaleString('ru-RU', {
@@ -139,6 +146,8 @@ async function api(path, args, nonce, portraitConsent, viewHeaders) {
   const post = args !== undefined,
     raw = args instanceof File;
   const headers = { 'X-Urusov': '1', 'X-Urusov-Build': appBuild, ...viewHeaders };
+  if (post && data?.me && path !== 'login') headers['X-Urusov-Actor'] = me().id;
+  if (scope && path !== 'state' && path !== 'logout') headers['X-Urusov-Shop'] = scope;
   if (path === 'state') headers['X-Urusov-Shipments'] = '1';
   if (post && !raw) headers['Content-Type'] = 'application/json';
   if (portraitConsent) headers['X-Urusov-Portrait-Consent'] = portraitConsent;
@@ -174,12 +183,12 @@ async function send(path, args, node) {
   if (result.temporary) return issued(result);
   if (result.repeated && ['invite', 'reset'].includes(path)) {
     await refresh();
-    throw Error('Пароль уже выдавался. Если он не сохранился, выдай новый в разделе «Пользователи».');
+    throw Error('Пароль уже выдавался. Если он не сохранился, выдай новый в разделе «Селлеры».');
   }
   await refresh();
 }
 function signedOut() {
-  entryMode = '';
+  entryMode = conversationId = '';
   data = null;
   scope = market = '';
   page = 'home';
@@ -190,7 +199,9 @@ async function refresh(next = page, nextMarket = market, nextScope = scope, view
   const previous = data;
   try {
     const screen = !previous?.me || previous.setup ? 'hub' : view;
+    if (screen === 'users') nextScope = '';
     const result = await readScreen(screen, nextMarket, nextScope);
+    if (result.cabinet && result.cabinet.id !== nextScope) throw Error('Кабинет изменился');
     // Another tab can replace the session while this tab is open.
     if (previous?.me && result.me && previous.me.id !== result.me.id) {
       signedOut();
@@ -220,6 +231,7 @@ async function refresh(next = page, nextMarket = market, nextScope = scope, view
     if (factory() && page !== 'profile') page = 'factory';
     else if (!allowed.length && page === 'hub') page = 'home';
   }
+  if (page !== 'chats' || previous?.market !== market || previous?.scope !== scope) conversationId = '';
   render();
   if (entering) scrollTo(0, 0);
 }
@@ -259,8 +271,14 @@ function render() {
   };
   const needsMarket = !market && choices().length && ['jobs', 'chats'].includes(page);
   const screen = needsMarket ? hub(page) : view[page]();
-  app.innerHTML = shellHeader() + '<main>' + screen + '</main>' + nav();
-  if (page === 'profile') el('#profile-documents').ontoggle = loadProfileDocuments;
+  if (conversationId && page === 'chats') {
+    app.innerHTML = '<main class="thread">' + screen + '</main>';
+    const log = el('.thread-log');
+    log.scrollTop = log.scrollHeight;
+    return;
+  }
+  app.innerHTML = shellHeader() + '<main class="desk desk-' + page + '">' + screen + '</main>' + nav();
+  if (page === 'profile' && !scope) el('#profile-documents').ontoggle = loadProfileDocuments;
 }
 async function run(fn, node) {
   if (busy) return;
@@ -300,7 +318,7 @@ document.addEventListener('click', (e) => {
   const [act, arg] = target.dataset.act.split(':');
   run(async () => {
     if (act === 'fn') await actions[arg](target);
-    if (act === 'go') await navigate(arg);
+    if (act === 'go') await navigate(arg === 'home' && !market && choices().length ? 'hub' : arg);
     if (act === 'close') dialog.close();
   });
 });
@@ -344,6 +362,7 @@ async function checkMarket() {
   pollingMarket = true;
   try {
     const response = await fetch('/api/market-clock', {
+      headers: { 'X-Urusov-Shop': scope },
       cache: 'no-store',
       signal: deadline(8000),
     });
